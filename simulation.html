@@ -1,0 +1,1799 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:,">
+<title>ハンググライダーを活用したドローンの輸送シミュレーション『Floater』</title>
+<style>
+:root{
+  --bg:#dcebf2; --panel:#ffffff; --ink:#17313d; --muted:#5a7180;
+  --accent:#0e7c86; --accent2:#e8833a; --good:#2e9e5b; --warn:#d99a16; --bad:#d64541;
+  --line:#c3d5de; --chip:#eef5f8;
+}
+@media (prefers-color-scheme: dark){
+  :root{ --bg:#0d1b24; --panel:#162a36; --ink:#e8f2f7; --muted:#a7bfcc;
+    --accent:#35b6c4; --accent2:#f09a57; --line:#2b4554; --chip:#1d3646; }
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font-family:"Hiragino Kaku Gothic ProN","Yu Gothic UI","Noto Sans JP",system-ui,sans-serif;}
+/* One-screen cockpit: the whole page is exactly the viewport height, so the
+   graph, the flight view, the throttle and every instrument are visible at
+   once with no scrolling. The flight view (stage) is the flexible row and
+   absorbs whatever height is left. */
+main{height:100dvh;max-width:1320px;margin:0 auto;display:flex;flex-direction:column;gap:8px;
+  padding:8px 10px calc(8px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));}
+.topbar{flex:0 0 auto;display:flex;justify-content:space-between;align-items:center;gap:4px 14px}
+h1{font-size:clamp(16px,2.1vw,23px);margin:0;letter-spacing:.02em;line-height:1.3}
+.sub{color:var(--muted);font-size:12.5px;margin:2px 0 0;line-height:1.45}
+.lang-toggle{display:flex;align-items:center;gap:2px;flex:0 0 auto}
+.lang-btn{min-height:38px;padding:6px 13px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--muted);font-weight:700;cursor:pointer;font-size:13.5px;font-family:inherit}
+.lang-btn.sel{background:var(--accent);color:#fff;border-color:var(--accent)}
+.lang-sep{color:var(--muted)}
+.card-lang{display:flex;justify-content:center;align-items:center;gap:2px;margin-bottom:8px}
+
+.cockpit{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 274px;gap:8px}
+.left-col{display:flex;flex-direction:column;gap:8px;min-height:0;min-width:0}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:9px 12px}
+.panel h3{margin:0 0 5px;font-size:12.5px;color:var(--muted);font-weight:700}
+
+/* Route-elevation line graph, above the flight view */
+.profile-panel{flex:0 0 auto;padding:6px 12px 4px}
+.profile-panel h3{margin:0}
+#profile{width:100%;height:76px;display:block}
+
+/* Flight view, between the graph and the throttle */
+.stage-wrap{position:relative;flex:1 1 auto;min-height:0;border-radius:16px;overflow:hidden;
+  border:1px solid var(--line);box-shadow:0 10px 28px rgba(10,40,55,.18);background:#bfe0ef;
+  display:flex;align-items:center;justify-content:center;container-type:size}
+canvas#game{display:block;width:100%;height:auto;aspect-ratio:16/9;touch-action:none;
+  width:min(100cqw,177.78cqh)}
+.overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+  background:rgba(8,30,42,.55);padding:14px;z-index:5}
+.overlay[hidden]{display:none}
+/* Card is a flex column capped at the overlay height: the text area
+   scrolls on its own and the action button stays pinned in the footer,
+   so 「離陸する」 is always visible inside the canvas. */
+.card{background:var(--panel);color:var(--ink);border-radius:16px;padding:0;
+  max-width:680px;width:100%;max-height:100%;min-height:0;overflow:hidden;
+  display:flex;flex-direction:column;box-shadow:0 14px 40px rgba(0,0,0,.35)}
+.card-scroll{overflow-y:auto;min-height:0;padding:16px 20px 8px;
+  -webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+.card-foot{flex:0 0 auto;padding:10px 20px 16px;border-top:1px solid var(--line);
+  background:var(--panel)}
+.card-foot .big-btn{width:100%;margin-top:0}
+.card h2{margin:0 0 6px;font-size:20px}
+.card p{margin:6px 0;line-height:1.6;font-size:14px}
+.card ul{margin:6px 0;padding-left:1.25em;line-height:1.65;font-size:14px}
+.card li{margin:3px 0}
+.big-btn{display:inline-block;border:0;border-radius:12px;background:var(--accent);color:#fff;
+  font-size:17px;font-weight:700;padding:13px 26px;cursor:pointer;min-height:50px;margin-top:10px}
+.big-btn:active{transform:translateY(1px)}
+.note{font-size:12px;color:var(--muted)}
+.result-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}
+.result-grid .cell{background:var(--chip);border-radius:10px;padding:9px;text-align:center}
+.result-grid .cell b{display:block;font-size:19px}
+.result-grid .cell span{font-size:11.5px;color:var(--muted)}
+.learn{background:var(--chip);border-radius:10px;padding:10px 13px;font-size:14.5px;line-height:1.65}
+
+.msg{flex:0 0 auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;
+  padding:7px 13px;font-size:14px;line-height:1.5;min-height:40px;display:flex;align-items:center;gap:10px}
+.msg .dot{flex:0 0 auto;width:12px;height:12px;border-radius:50%;background:var(--accent)}
+.msg.warn .dot{background:var(--warn)} .msg.bad{border-color:var(--bad)} .msg.bad .dot{background:var(--bad)}
+.msg.good .dot{background:var(--good)}
+.progress{flex:0 0 auto;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
+.progress .track{flex:1;height:8px;background:var(--chip);border:1px solid var(--line);border-radius:6px;position:relative}
+.progress .fill{height:100%;background:var(--accent);border-radius:6px;width:0%}
+.progress .mark{position:absolute;top:-4px;width:2px;height:14px;background:var(--muted)}
+
+/* Throttle + route/safety, below the flight view */
+.controls{flex:0 0 auto;display:grid;grid-template-columns:1.35fr 1fr;gap:8px}
+.throttle-row{display:flex;align-items:center;gap:10px}
+.step-btn{flex:0 0 auto;width:48px;height:48px;border-radius:14px;border:1px solid var(--line);
+  background:var(--chip);color:var(--ink);font-size:22px;font-weight:800;cursor:pointer}
+.step-btn:active{background:var(--accent);color:#fff}
+input[type=range]{flex:1;min-height:44px;accent-color:var(--accent);width:100%;min-width:0}
+.preset-row{display:flex;gap:8px;margin-top:6px}
+.preset{flex:1;min-width:0;min-height:40px;border-radius:10px;border:1px solid var(--line);
+  background:var(--chip);color:var(--ink);font-size:13.5px;font-weight:700;cursor:pointer;padding:7px 4px}
+.preset:active{background:var(--accent);color:#fff}
+.route-row{display:flex;gap:8px}
+.route-btn{flex:1;min-width:0;min-height:48px;border-radius:12px;border:2px solid var(--line);background:var(--chip);
+  color:var(--ink);font-size:14px;font-weight:700;cursor:pointer;padding:6px;line-height:1.35}
+.route-btn small{display:block;font-weight:400;color:var(--muted);font-size:11px}
+.route-btn.sel{border-color:var(--accent);background:var(--accent);color:#fff}
+.route-btn.sel small{color:#dff3f5}
+.route-btn:disabled{opacity:.45;cursor:default}
+.route-btn.sel:disabled{opacity:1}
+.chute-btn{width:100%;min-height:48px;margin-top:7px;border:0;border-radius:14px;cursor:pointer;
+  background:var(--accent2);color:#fff;font-size:16px;font-weight:800;padding:9px}
+.chute-btn:disabled{opacity:.4;cursor:default}
+.chute-btn.urgent{animation:pulse .55s infinite alternate;background:var(--bad)}
+@keyframes pulse{from{transform:scale(1)}to{transform:scale(1.035)}}
+@media (prefers-reduced-motion: reduce){.chute-btn.urgent{animation:none}}
+
+/* Right-hand vertical instrument stack: altitude, ground below, height
+   above ground, speed, energy, drone lift, wing lift, stability.
+   It sits beside the flight view, never over the aircraft or terrain. */
+.side-stack{background:var(--panel);border:1px solid var(--line);border-radius:14px;
+  padding:8px;display:flex;flex-direction:column;gap:7px;min-height:0;min-width:0}
+.alt-strip,.hud{display:contents}
+.alt-cell,.meter{flex:1 1 0;min-height:0;display:flex;flex-direction:column;justify-content:center;
+  background:var(--chip);border:1px solid var(--line);border-radius:10px;padding:5px 10px}
+.alt-cell .label,.meter .label{font-size:11.5px;color:var(--muted);line-height:1.3}
+.meter .label{display:flex;justify-content:space-between;gap:2px 6px;flex-wrap:wrap}
+.alt-cell .val,.meter .val{font-size:20px;font-weight:800;line-height:1.25}
+.meter .sub-line{font-size:12px;color:var(--muted);font-weight:700;margin-top:3px;line-height:1.3}
+.bar{height:9px;border-radius:6px;background:var(--panel);overflow:hidden;margin-top:3px;position:relative}
+.bar>i{display:block;height:100%;border-radius:6px;transition:width .15s linear}
+.bar.big{height:15px;border-radius:8px;margin-top:4px}
+.bar.ticks::after{content:"";position:absolute;inset:0;
+  background:repeating-linear-gradient(90deg,transparent 0,transparent calc(10% - 2px),var(--chip) calc(10% - 2px),var(--chip) 10%)}
+.zones{display:flex;height:9px;border-radius:6px;overflow:hidden;margin-top:3px;position:relative;background:var(--panel)}
+.zones .z-low{width:48%;background:#f2c14e}.zones .z-ok{width:30%;background:#57bd7f}.zones .z-high{width:22%;background:#e06a5f}
+.needle{position:absolute;top:-1px;width:4px;height:11px;background:var(--ink);border-radius:2px;transform:translateX(-2px)}
+.zone-cap{display:flex;justify-content:space-between;font-size:10.5px;color:var(--muted);margin-top:2px}
+.alt-cell.clearance{border-width:2px}
+.alt-cell.clearance.good{border-color:var(--good)}
+.alt-cell.clearance.good .val{color:var(--good)}
+.alt-cell.clearance.warn{border-color:var(--warn)}
+.alt-cell.clearance.warn .val{color:var(--warn)}
+.alt-cell.clearance.bad{border-color:var(--bad)}
+.alt-cell.clearance.bad .val{color:var(--bad)}
+
+.bottom-row{flex:0 0 auto;display:flex;align-items:center;gap:8px 14px}
+.util-row{display:flex;gap:8px;flex:0 0 auto}
+.util{min-height:38px;border-radius:10px;border:1px solid var(--line);background:var(--panel);
+  color:var(--ink);font-size:13.5px;font-weight:700;cursor:pointer;padding:7px 16px}
+.keys{font-size:11.5px;color:var(--muted);margin:0;line-height:1.55;flex:1;min-width:0}
+kbd{background:var(--chip);border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:0 6px;font-family:inherit}
+
+/* Phone portrait: same arrangement, narrower instrument stack, controls
+   stacked under the flight view, everything still on one screen. */
+@media (max-width:720px){
+  /* Phone: everything is compressed so the fixed rows (title, graph,
+     message, throttle, route) can never squeeze the flight view to
+     zero height. The stage keeps a guaranteed minimum height and
+     absorbs any leftover space; the instrument cells clip instead of
+     spilling their text over the neighbouring cell. */
+  main{gap:5px;padding:6px 6px calc(6px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));overflow:hidden}
+  .topbar{align-items:center;gap:2px 8px}
+  h1{font-size:13.5px;line-height:1.25}
+  .sub{font-size:10.5px;margin-top:1px;white-space:nowrap}
+  .sub .mission{display:none}
+  .lang-btn{min-height:30px;padding:4px 8px;font-size:12px}
+  .cockpit{grid-template-columns:minmax(0,1fr) 112px;gap:5px;min-height:0}
+  .left-col{gap:5px;min-height:0}
+  .panel{padding:6px 8px}
+  .panel h3{font-size:11px;margin-bottom:3px}
+  .profile-panel{padding:4px 8px 2px}
+  .profile-panel h3{font-size:10.5px}
+  #profile{height:44px}
+  .stage-wrap{flex:1 1 auto;min-height:124px}
+  .msg{font-size:11.5px;line-height:1.4;min-height:36px;padding:5px 8px;gap:7px}
+  .msg .dot{width:9px;height:9px}
+  .progress{font-size:10px;gap:5px}
+  .controls{grid-template-columns:1fr;gap:5px;min-height:0}
+  .throttle-row{gap:7px}
+  .step-btn{width:38px;height:40px;font-size:20px}
+  input[type=range]{min-height:38px}
+  .preset-row{gap:5px;margin-top:4px}
+  .preset{min-height:34px;font-size:11.5px;padding:5px 2px}
+  .route-row{gap:5px}
+  .route-btn{min-height:40px;font-size:11.5px;padding:4px;line-height:1.3}
+  .route-btn small{font-size:9px;line-height:1.25}
+  .chute-btn{min-height:42px;font-size:13px;margin-top:5px;padding:6px}
+  .side-stack{padding:5px;gap:4px;border-radius:12px;min-height:0}
+  .alt-cell,.meter{padding:3px 6px;border-radius:9px;overflow:hidden}
+  .alt-cell .label,.meter .label{font-size:9.5px;line-height:1.25}
+  .alt-cell .val,.meter .val{font-size:16px;line-height:1.15}
+  .meter .sub-line,#batteryDrain{display:none}
+  .bar{height:6px;margin-top:2px}.bar.big{height:10px}.zones{height:6px;margin-top:2px}
+  .needle{height:8px}
+  .zone-cap{display:none}
+  .keys{display:none}
+  .util-row{flex:1}
+  .util{flex:1;min-height:36px;font-size:13px;padding:6px 10px}
+  .overlay{position:fixed;inset:0;z-index:50;padding:14px;
+    padding-bottom:max(14px,env(safe-area-inset-bottom,0px),var(--bottom-padding,0px))}
+  .card-scroll{padding:12px 14px 6px}
+  .card-foot{padding:8px 14px 12px}
+  .card h2{font-size:17px;margin-bottom:4px}
+  .card p,.card ul{font-size:12.5px;line-height:1.5}
+  .card ul{margin:5px 0}
+  .big-btn{width:100%;padding:11px 18px;font-size:16px;margin-top:6px}
+}
+@media (max-width:380px){
+  .cockpit{grid-template-columns:minmax(0,1fr) 104px}
+  h1{font-size:13px}
+  .sub{font-size:10px}
+  #profile{height:40px}
+  .stage-wrap{min-height:112px}
+  .msg{font-size:11px}
+  .preset{font-size:11px}
+  .route-btn{font-size:11px}
+  .route-btn small{font-size:8.5px}
+  .alt-cell .val,.meter .val{font-size:15px}
+}
+/* Short screens (landscape phones, short desktop windows): shrink the
+   chrome and the instrument detail so the flight view keeps its height. */
+@media (max-height:560px){
+  main{gap:5px;padding-top:5px}
+  .sub{display:none}
+  h1{font-size:15px}
+  .lang-btn{min-height:32px;padding:4px 10px}
+  .cockpit{gap:6px}
+  .left-col{gap:5px}
+  #profile{height:46px}
+  .profile-panel h3{font-size:10.5px}
+  .msg{min-height:32px;font-size:12.5px;padding:4px 10px}
+  .progress{font-size:10.5px}
+  .panel{padding:6px 10px}
+  .panel h3{margin-bottom:3px;font-size:11px}
+  .step-btn{width:40px;height:40px}
+  input[type=range]{min-height:36px}
+  .preset{min-height:34px;margin-top:0}
+  .preset-row{margin-top:4px}
+  .route-btn{min-height:40px}
+  .chute-btn{min-height:40px;margin-top:5px;font-size:14px}
+  .side-stack{gap:4px;padding:6px}
+  .alt-cell,.meter{padding:2px 8px}
+  .alt-cell .label,.meter .label{font-size:10px}
+  .alt-cell .val,.meter .val{font-size:15px;line-height:1.15}
+  .meter .sub-line,.zone-cap{display:none}
+  .bar,.zones{height:5px;margin-top:2px}
+  .bar.big{height:8px}
+  .needle{height:7px}
+  .util{min-height:32px;padding:4px 14px}
+  .keys{display:none}
+}
+/* Phone inside an app shell: the usable height is well under the full
+   screen, so compress one step further to keep the flight view, the
+   throttle and the bottom buttons all on screen together. */
+@media (max-width:720px) and (min-height:561px) and (max-height:760px){
+  main{gap:4px}
+  .left-col{gap:4px}
+  h1{font-size:13px}
+  .sub{font-size:10px}
+  #profile{height:40px}
+  .stage-wrap{min-height:112px}
+  .msg{font-size:11px;line-height:1.35;min-height:32px;padding:4px 8px}
+  .step-btn{width:36px;height:36px}
+  input[type=range]{min-height:34px}
+  .preset{min-height:32px}
+  .route-btn{min-height:38px}
+  .route-btn small{display:none}
+  .chute-btn{min-height:40px;font-size:12.5px}
+  .side-stack{gap:3px}
+  .alt-cell .val,.meter .val{font-size:15px}
+  .util{min-height:34px}
+}
+@media (max-height:560px) and (max-width:720px){
+  /* Short phone viewport: keep the controls stacked (the left column is
+     too narrow to split) and shrink the chrome further so the flight
+     view still keeps a visible height. */
+  .controls{grid-template-columns:1fr}
+  .route-btn small{display:none}
+  .sub{display:none}
+  #profile{height:36px}
+  .stage-wrap{min-height:104px}
+  .msg{font-size:11px;min-height:30px}
+  .step-btn{width:36px;height:36px}
+  .preset{min-height:30px}
+  .route-btn{min-height:34px}
+  .chute-btn{min-height:36px}
+  .util{min-height:32px}
+}
+</style>
+</head>
+<body>
+<main>
+  <div class="topbar">
+    <div>
+      <h1 data-i18n="pageTitle">ハンググライダーを活用したドローンの輸送シミュレーション『Floater』</h1>
+      <p class="sub"><strong data-i18n="pageSubtitle">初期版のため多くのレビューを必要とします</strong>　<span class="mission" data-i18n="missionLine">山の集落へ、荷物を届けよう。速度の上げ下げと経路の選択で、翼の揚力を活かして運びます。</span></p>
+    </div>
+    <div class="lang-toggle" role="group" aria-label="言語 / Language">
+      <button type="button" class="lang-btn sel" data-lang="ja" aria-pressed="true">日本語</button>
+      <span class="lang-sep">｜</span>
+      <button type="button" class="lang-btn" data-lang="en" aria-pressed="false">English</button>
+    </div>
+  </div>
+
+  <div class="cockpit">
+    <div class="left-col">
+  <section class="panel profile-panel" aria-label="経路の高さ" data-i18n-aria="profileTitle">
+    <h3 data-i18n="profileTitle">経路の高さ（離陸地点比・概念値）</h3>
+    <canvas id="profile" width="960" height="90" aria-label="経路の高さグラフ" data-i18n-aria="profileTitle"></canvas>
+  </section>
+
+  <div class="stage-wrap">
+    <canvas id="game" width="960" height="540" aria-label="Floaterとドローンの飛行画面" data-i18n-aria="canvasAria"></canvas>
+
+    <div class="overlay" id="startOverlay">
+      <div class="card">
+        <div class="card-scroll">
+        <h2 data-i18n="howTitle">遊び方</h2>
+        <p data-i18n-html="howIntro">ドローンとFloaterは、牽引用のワイヤーではなく<strong>左右一対の硬質な金属バー</strong>でしっかりとつながっています。バーの長さは固定で、姿勢の変化は関節部の回転で起こります。荷物はフレームの中です。</p>
+        <ul>
+          <li data-i18n-html="how1">離陸直後の垂直上昇・吊り下がりでは、ドローンが自身とFloaterと貨物の全重量を支えるため、<strong>エネルギー消費が最大</strong>になります。</li>
+          <li data-i18n-html="how2"><strong>スロットル</strong>で速度を上げて水平飛行に入ると主翼の揚力が働き、消費は理論上、垂直上昇時の<strong>約10分の1</strong>まで下がります。速すぎると不安定になります。</li>
+          <li data-i18n-html="how3">揚力ゲージは<strong>2つ</strong>あります。<strong>ドローン（プロペラ）の揚力</strong>と<strong>Floater主翼の揚力</strong>で、合わせて全重量（100%）を支えます。エネルギー残量ゲージと消費率も合わせて見てください。</li>
+          <li data-i18n-html="how4">途中で<strong>経路</strong>を選択。尾根は速いが乱気流に当たりやすく、谷筋は安定します。</li>
+          <li data-i18n-html="how5">回復できない乱れでは、<strong>パラシュート開傘</strong>が正しい判断です。ドローン上部のシステムの射出器から、インナーカプセルに包まれた<strong>Mouse</strong>（パイロットシュート）が飛び出し、空中でカプセルが開いてMouseが開傘し、開いたMouseがメインパラシュート<strong>OWL-VG</strong>のインナーコンテナを引き出して開傘する、ダブルパラシュートシステムです。開いたOWL-VGのラインは1点に集まり、<strong>1本のサスペンションライン</strong>でドローン上部のシステムに接続されて機体を吊り下げます。OWL-VGは翼面積を大小に可変できるVG機構を持ち、機体に合わせたサイズが複数あります。</li>
+          <li data-i18n-html="how6"><strong>高度表示（試験導入）</strong>：高度は離陸地点を基準に表示されます。尾根へ進むと、表示高度が同じでも真下の地面が近づき、地面までの高さは小さくなります。画面の垂直線と、画面右の数値・経路の高さグラフで比べてください。</li>
+        </ul>
+        <p class="note" data-i18n="howNote">数値は学習用の概念モデルで、実機の性能数値ではありません。</p>
+        </div>
+        <div class="card-foot">
+          <div class="card-lang" role="group" aria-label="言語 / Language">
+            <button type="button" class="lang-btn sel" data-lang="ja" aria-pressed="true">日本語</button>
+            <span class="lang-sep">｜</span>
+            <button type="button" class="lang-btn" data-lang="en" aria-pressed="false">English</button>
+          </div>
+          <button class="big-btn" id="startBtn" data-i18n="startBtn">離陸する</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="overlay" id="resultOverlay" hidden>
+      <div class="card">
+        <div class="card-scroll">
+        <h2 id="resultTitle" data-i18n="resultTitle">結果</h2>
+        <p id="resultBody"></p>
+        <div class="result-grid">
+          <div class="cell"><b id="rBattery">–</b><span data-i18n="rBatteryLabel">電池の残り</span></div>
+          <div class="cell"><b id="rCargo">–</b><span data-i18n="rCargoLabel">荷物の状態</span></div>
+          <div class="cell"><b id="rJudge">–</b><span data-i18n="rJudgeLabel">安全判断</span></div>
+        </div>
+        <div class="learn" id="rLearn"></div>
+        </div>
+        <div class="card-foot">
+          <div class="card-lang" role="group" aria-label="言語 / Language">
+            <button type="button" class="lang-btn sel" data-lang="ja" aria-pressed="true">日本語</button>
+            <span class="lang-sep">｜</span>
+            <button type="button" class="lang-btn" data-lang="en" aria-pressed="false">English</button>
+          </div>
+          <button class="big-btn" id="retryBtn" data-i18n="retryBtn">もう一度飛ぶ</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="msg" id="msg"><span class="dot"></span><span id="msgText"></span></div>
+
+  <div class="progress">
+    <span data-i18n="progStart">出発地</span>
+    <div class="track"><div class="fill" id="progFill"></div>
+      <div class="mark" style="left:35%" title="経路選択" data-i18n-title="markRoute"></div>
+      <div class="mark" style="left:68%" title="乱気流" data-i18n-title="markTurb"></div>
+    </div>
+    <span data-i18n="village">山の集落</span><span id="progVal">0%</span>
+  </div>
+
+  <div class="controls">
+    <section class="panel" aria-label="スロットル" data-i18n-aria="throttlePanelAria">
+      <h3 data-i18n="throttleTitle">スロットル（速度）</h3>
+      <div class="throttle-row">
+        <button class="step-btn" id="thrDown" aria-label="速度を下げる" data-i18n-aria="thrDownAria">−</button>
+        <input type="range" id="throttle" min="0" max="100" value="0" aria-label="スロットル" data-i18n-aria="throttleAria">
+        <button class="step-btn" id="thrUp" aria-label="速度を上げる" data-i18n-aria="thrUpAria">＋</button>
+      </div>
+      <div class="preset-row">
+        <button class="preset" data-thr="18" data-i18n="presetSlow">ゆっくり</button>
+        <button class="preset" data-thr="63" data-i18n="presetOk">適正速度へ</button>
+        <button class="preset" data-thr="92" data-i18n="presetFull">全速</button>
+      </div>
+    </section>
+    <section class="panel" aria-label="経路と安全判断" data-i18n-aria="routePanelAria">
+      <h3 data-i18n="routeTitle">経路の選択（コース中盤で選べます）</h3>
+      <div class="route-row">
+        <button class="route-btn" id="routeRidge" disabled><span data-i18n="routeRidge">尾根の近道</span><small data-i18n="routeRidgeSub">速いが乱気流に当たりやすい</small></button>
+        <button class="route-btn" id="routeValley" disabled><span data-i18n="routeValley">谷筋の遠回り</span><small data-i18n="routeValleySub">安定するが電池を使う</small></button>
+      </div>
+      <button class="chute-btn" id="chuteBtn" disabled data-i18n="chuteBtn">パラシュートを開傘する（Mouse → OWL-VG）</button>
+    </section>
+  </div>
+
+    </div>
+    <aside class="side-stack" aria-label="計器" data-i18n-aria="sideStackAria">
+  <div class="alt-strip" aria-live="off">
+    <div class="alt-cell">
+      <div class="label" data-i18n="altLabel">高度（離陸地点基準）</div>
+      <div class="val"><span id="altVal">0</span><small> m</small></div>
+    </div>
+    <div class="alt-cell">
+      <div class="label" data-i18n="groundElevLabel">真下の地面の高さ（離陸地点比）</div>
+      <div class="val"><span id="groundElevVal">0</span><small> m</small></div>
+    </div>
+    <div class="alt-cell clearance good" id="clearanceCell">
+      <div class="label" data-i18n="clearanceLabel">地面までの高さ</div>
+      <div class="val"><span id="clearanceVal">0</span><small> m</small></div>
+    </div>
+  </div>
+
+  <div class="hud" aria-live="off">
+    <div class="meter">
+      <div class="label"><span data-i18n="speedLabel">速度（概念値）</span><span id="speedZone">停止</span></div>
+      <div class="val"><span id="speedVal">0</span></div>
+      <div class="zones"><div class="z-low"></div><div class="z-ok"></div><div class="z-high"></div><div class="needle" id="speedNeedle" style="left:0%"></div></div>
+      <div class="zone-cap"><span data-i18n="zoneLow">不足</span><span data-i18n="zoneOk">適正</span><span data-i18n="zoneHigh">過大</span></div>
+    </div>
+    <div class="meter">
+      <div class="label"><span data-i18n="energyLabel">エネルギー残量</span><span id="batteryNote">満充電</span></div>
+      <div class="val"><span id="batteryVal">100</span><small>%</small></div>
+      <div class="bar big ticks"><i id="batteryBar" style="width:100%;background:var(--good)"></i></div>
+      <div class="sub-line" id="batteryDrain">消費率：停止中</div>
+    </div>
+    <div class="meter">
+      <div class="label"><span data-i18n="droneLiftLabel">ドローンの揚力</span><span id="droneLiftNote">プロペラ</span></div>
+      <div class="val"><span id="droneLiftVal">0</span><small>%</small></div>
+      <div class="bar"><i id="droneLiftBar" style="width:0%;background:var(--accent2)"></i></div>
+      <div class="sub-line" data-i18n="droneLiftSub">プロペラが支える割合</div>
+    </div>
+    <div class="meter">
+      <div class="label"><span data-i18n="wingLiftLabel">Floater主翼の揚力</span><span id="liftNote">まだ</span></div>
+      <div class="val"><span id="liftVal">0</span><small>%</small></div>
+      <div class="bar"><i id="liftBar" style="width:0%;background:var(--accent)"></i></div>
+      <div class="sub-line" data-i18n="wingLiftSub">翼が支える割合</div>
+    </div>
+    <div class="meter wide-mobile">
+      <div class="label"><span data-i18n="stabLabel">安定度</span><span id="stabNote">安定</span></div>
+      <div class="val"><span id="stabVal">100</span><small>%</small></div>
+      <div class="bar"><i id="stabBar" style="width:100%;background:var(--good)"></i></div>
+      <div class="sub-line" data-i18n="stabSub">高いほど安定しています</div>
+    </div>
+  </div>
+
+    </aside>
+  </div>
+  <div class="bottom-row">
+  <div class="util-row">
+    <button class="util" id="pauseBtn">一時停止</button>
+    <button class="util" id="restartBtn" data-i18n="restartBtn">最初から</button>
+  </div>
+  <p class="keys" data-i18n-html="keysLine">キーボード：<kbd>↑</kbd><kbd>↓</kbd> 速度 ／ <kbd>1</kbd> 尾根・<kbd>2</kbd> 谷筋 ／ <kbd>P</kbd> 開傘（Mouse→OWL-VG） ／ <kbd>Space</kbd> 一時停止。数値はすべて学習用の概念モデルで、実機の性能ではありません。</p>
+  </div>
+</main>
+
+<script>
+(function(){
+"use strict";
+var cv=document.getElementById('game'), ctx=cv.getContext('2d');
+var W=960,H=540;
+function fitCanvas(){
+  var r=cv.getBoundingClientRect();
+  var dpr=Math.min(window.devicePixelRatio||1,2);
+  // keep logical 960x540, scale backing store for sharpness
+  cv.width=960*dpr; cv.height=540*dpr;
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+}
+window.addEventListener('resize',fitCanvas); fitCanvas();
+
+var el=function(id){return document.getElementById(id)};
+var msgEl=el('msg'), msgText=el('msgText');
+var profCv=el('profile'), pctx=profCv.getContext('2d');
+// ---------- i18n: Japanese / English ----------
+// Every visible string lives here; mechanics never read these values.
+var LANG='ja';
+var STR={
+ja:{
+  pageTitle:'ハンググライダーを活用したドローンの輸送シミュレーション『Floater』',
+  pageSubtitle:'初期版のため多くのレビューを必要とします',
+  missionLine:'山の集落へ、荷物を届けよう。速度の上げ下げと経路の選択で、翼の揚力を活かして運びます。',
+  canvasAria:'Floaterとドローンの飛行画面',
+  howTitle:'遊び方',
+  howIntro:'ドローンとFloaterは、牽引用のワイヤーではなく<strong>左右一対の硬質な金属バー</strong>でしっかりとつながっています。バーの長さは固定で、姿勢の変化は関節部の回転で起こります。荷物はフレームの中です。',
+  how1:'離陸直後の垂直上昇・吊り下がりでは、ドローンが自身とFloaterと貨物の全重量を支えるため、<strong>エネルギー消費が最大</strong>になります。',
+  how2:'<strong>スロットル</strong>で速度を上げて水平飛行に入ると主翼の揚力が働き、消費は理論上、垂直上昇時の<strong>約10分の1</strong>まで下がります。速すぎると不安定になります。',
+  how3:'揚力ゲージは<strong>2つ</strong>あります。<strong>ドローン（プロペラ）の揚力</strong>と<strong>Floater主翼の揚力</strong>で、合わせて全重量（100%）を支えます。エネルギー残量ゲージと消費率も合わせて見てください。',
+  how4:'途中で<strong>経路</strong>を選択。尾根は速いが乱気流に当たりやすく、谷筋は安定します。',
+  how5:'回復できない乱れでは、<strong>パラシュート開傘</strong>が正しい判断です。ドローン上部のシステムの射出器から、インナーカプセルに包まれた<strong>Mouse</strong>（パイロットシュート）が飛び出し、空中でカプセルが開いてMouseが開傘し、開いたMouseがメインパラシュート<strong>OWL-VG</strong>のインナーコンテナを引き出して開傘する、ダブルパラシュートシステムです。開いたOWL-VGのラインは1点に集まり、<strong>1本のサスペンションライン</strong>でドローン上部のシステムに接続されて機体を吊り下げます。OWL-VGは翼面積を大小に可変できるVG機構を持ち、機体に合わせたサイズが複数あります。',
+  howNote:'数値は学習用の概念モデルで、実機の性能数値ではありません。',
+  how6:'<strong>高度表示（試験導入）</strong>：高度は離陸地点を基準に表示されます。尾根へ進むと、表示高度が同じでも真下の地面が近づき、地面までの高さは小さくなります。画面の垂直線と、画面右の数値・経路の高さグラフで比べてください。',
+  altLabel:'高度（離陸地点基準）', groundElevLabel:'真下の地面の高さ（離陸地点比）', clearanceLabel:'地面までの高さ',
+  profileTitle:'経路の高さ（離陸地点比・概念値）', sideStackAria:'計器',
+  profileStart:'出発地 0m', profileFork:'分かれ目 +18m', profileRidge:'尾根 +60m',
+  profileValley:'谷筋 +32m', profileVillage:'山の集落 0m',
+  clearanceTag:'地面まで {m} m', takeoffLevel:'離陸地点の高さ', altDot:'高度 {m} m',
+  groundClose:'地面が近づいています。表示高度は離陸地点基準で、真下の地面までの高さはもっと小さいことに注意してください。',
+  startBtn:'離陸する', resultTitle:'結果', retryBtn:'もう一度飛ぶ',
+  rBatteryLabel:'電池の残り', rCargoLabel:'荷物の状態', rJudgeLabel:'安全判断',
+  speedLabel:'速度（概念値）', zoneStopped:'停止', zoneLow:'不足', zoneOk:'適正', zoneHigh:'過大',
+  energyLabel:'エネルギー残量',
+  droneLiftLabel:'ドローンの揚力', droneLiftSub:'プロペラが支える割合',
+  wingLiftLabel:'Floater主翼の揚力', wingLiftSub:'翼が支える割合',
+  stabLabel:'安定度', stabSub:'高いほど安定しています',
+  progStart:'出発地', village:'山の集落', markRoute:'経路選択', markTurb:'乱気流',
+  throttlePanelAria:'スロットル', throttleTitle:'スロットル（速度）',
+  thrDownAria:'速度を下げる', thrUpAria:'速度を上げる', throttleAria:'スロットル',
+  presetSlow:'ゆっくり', presetOk:'適正速度へ', presetFull:'全速',
+  routePanelAria:'経路と安全判断', routeTitle:'経路の選択（コース中盤で選べます）',
+  routeRidge:'尾根の近道', routeRidgeSub:'速いが乱気流に当たりやすい',
+  routeValley:'谷筋の遠回り', routeValleySub:'安定するが電池を使う',
+  chuteBtn:'パラシュートを開傘する（Mouse → OWL-VG）',
+  pauseBtn:'一時停止', resumeBtn:'再開する', restartBtn:'最初から',
+  keysLine:'キーボード：<kbd>↑</kbd><kbd>↓</kbd> 速度 ／ <kbd>1</kbd> 尾根・<kbd>2</kbd> 谷筋 ／ <kbd>P</kbd> 開傘（Mouse→OWL-VG） ／ <kbd>Space</kbd> 一時停止。数値はすべて学習用の概念モデルで、実機の性能ではありません。',
+  ground:'地上では水平姿勢です。「離陸する」を押してください。',
+  takeoff:'垂直上昇中：ドローンが自身とFloaterと貨物の全重量を支えるため、エネルギー消費が最も大きい局面です。',
+  'fly-start':'吊り下がった姿勢です。ドローンは自身とFloaterと貨物の全重量を支え、エネルギー消費が最大です。スロットルを上げて翼に速度を与えてください。',
+  route:'経路の分かれ目です。尾根の近道か、谷筋の遠回りかを選んでください（キー 1 / 2）。',
+  unrec:'回復できない乱れに入りました。立て直そうとするほど悪化します。パラシュートを開傘してください！',
+  turb:'乱気流です。適正速度を保ち、安定度に注意してください。',
+  slow:'速度不足：全重量をドローンが支えたままで、エネルギー消費は垂直上昇並みに最大級です。翼は速度があって初めて働きます。',
+  fast:'速すぎます。機体が揺れて安定度が下がっています。',
+  cruise:'巡航中：主翼の揚力が荷物とドローンを持ち上げ、エネルギー消費は垂直上昇時の約10分の1まで下がっています。',
+  'land-slow':'集落が近づきました。着陸のため速度を落としてください。',
+  landing:'着陸します。離陸と逆の順序で、関節の回転により姿勢が戻ります。',
+  'route-ridge-auto':'選ばなかったため尾根の近道へ進みました。速く進めますが、この先は乱気流に当たりやすくなります。',
+  'route-ridge':'尾根の近道です。速く進めますが、この先は乱気流に当たりやすくなります。',
+  'route-valley':'谷筋の遠回りです。安定しますが、電池を少し多く使います。',
+  chute:'開傘開始：ドローン上部の射出器から、インナーカプセルに包まれたMouseが飛び出します。',
+  chute1:'ドローン上部の射出器から、インナーカプセルに包まれたMouseが飛び出しました。',
+  chute2:'空中でカプセルが開き、小さなMouse（パイロットシュート）が開傘しました。',
+  chute3:'開いたMouseが、メインパラシュートOWL-VGのインナーコンテナを引き出しています。',
+  chute4:'大きなメインパラシュートOWL-VGが開傘しています。ラインは1点に集まり、1本のサスペンションラインでドローン上部のシステムに接続されます。翼面積を大小に可変できるVG機構を持ち、サイズも複数あります。',
+  chute5:'OWL-VGが開き、沈下速度が緩やかになりました。1本のサスペンションラインで機体を吊り下げ、荷物と機体を守りながら安全に降下します。',
+  postureGround:'地上・水平', postureDroneRises:'ドローンが先に浮上',
+  postureNoseUp:'機首が上がっていく', postureHanging:'垂直に吊り下がり',
+  postureForward30:'前進しはじめ（約30°）', postureRising60:'起き上がっていく（約60°）',
+  postureToLevel:'水平飛行へ', postureCruise:'巡航：揚力が持ち上げる',
+  postureTooFast:'速すぎて不安定', postureSlowToHang:'減速して吊り下がりへ',
+  postureLandLevel:'水平姿勢で着地',
+  postureChute1:'① カプセル射出', postureChute2:'② Mouse開傘',
+  postureChute3:'③ インナーコンテナ引き出し', postureChute4:'④ OWL-VG開傘',
+  postureChute5:'⑤ OWL-VGで降下',
+  batteryFull:'満充電', batteryDescending:'降下中', batteryFinished:'終了',
+  batteryMax:'最大消費中', batteryEco:'省エネ中', batteryFalling:'消費が低下',
+  drainStopped:'消費率：停止中', drainNearZero:'消費率：ほぼ0%', drainDash:'消費率：—',
+  drainRate:'消費率：垂直上昇の{pct}%',
+  noteOwlvg:'OWL-VG', noteGround:'地上',
+  droneAll:'全重量を負担', dronePart:'一部を負担', droneSlight:'わずか',
+  wingLifting:'持ち上げ中', wingStarting:'働きはじめ', wingWeak:'まだ弱い',
+  stabUnrec:'回復不能！', stabDanger:'危険', stabShaking:'揺れている', stabStable:'安定',
+  liftLabel:'主翼の揚力',
+  warnBanner:'⚠ 回復できない乱れ — パラシュートを！',
+  tagOwlvg:'OWL-VG（メイン）', tagSuspension:'サスペンションライン（1本）',
+  tagInnerContainer:'インナーコンテナ', tagMouse:'Mouse（パイロットシュート）',
+  tagCapsule:'インナーカプセル',
+  cap1:'① 射出器からインナーカプセルが飛び出す',
+  cap2:'② カプセルが開き、Mouseが開傘',
+  cap3:'③ MouseがOWL-VGのインナーコンテナを引き出す',
+  cap4:'④ メインパラシュートOWL-VGが開傘（1本のサスペンションラインで接続）',
+  cap5:'⑤ OWL-VGで沈下が緩やかに',
+  cargoIntact:'無事', cargoDamaged:'破損', cargoNotDelivered:'未達',
+  judgeDash:'—', judgeTimely:'◎ 適時', judgeEarly:'△ 早め', judgeLate:'× 遅れた',
+  resDeliveredTitle:'配達完了',
+  resDeliveredBody:'山の集落へ荷物を届けました。',
+  resDeliveredHigh:'電池もたっぷり残っています。翼の揚力を活かした飛び方です。',
+  resDeliveredMid:'電池は残りましたが、もっと揚力を活かせば余裕が増えます。',
+  resDeliveredLow:'電池はぎりぎりでした。速度不足の時間が長かったかもしれません。',
+  resDeliveredLearn:'荷物を持ち上げていたのはドローンではなく、Floater主翼の揚力です。水平飛行でのエネルギー消費は、垂直上昇時の約10分の1まで下がります。',
+  resChuteCorrectTitle:'正しい安全判断',
+  resChuteCorrectBody:'回復できない乱れの中で開傘し、荷物と機体を無事に降ろしました。これは失敗ではなく、安全を守る正しい判断です。',
+  resChuteCorrectLearn:'ダブルパラシュートシステムは、射出器からインナーカプセル入りのMouseが飛び出し、カプセルが開いてMouseが開傘し、MouseがOWL-VGのインナーコンテナを引き出してメインが開傘する順序で開きます。開いたOWL-VGは1本のサスペンションラインで機体に接続されます。開傘の判断のタイミングが、荷物と機体の安全を決めます。',
+  resChuteEarlyTitle:'安全に降下（配達は未完）',
+  resChuteEarlyBody:'MouseからOWL-VGへつながる開傘で安全に降りました。ただし、まだ回復できる状況でした。次は安定度を見て、開傘のタイミングを計ってみてください。',
+  resChuteEarlyLearn:'安全判断は大切ですが、早すぎると配達は終わりません。安定度と乱れの兆候を読むことが、判断の質を決めます。',
+  resCrashTitle:'乱気流で失いました',
+  resCrashBody:'回復できない乱れの中で飛び続け、荷物ごと失いました。あの場面では、パラシュート開傘が正しい判断でした。',
+  resCrashLearn:'気流を読む知識が要ります。回復できないと分かったら、立て直す努力より先にMouseを射出してOWL-VGを開傘する判断が安全を決めます。',
+  resBatteryTitle:'電池切れ',
+  resBatteryBody:'途中で電池を使い切りました。吊り下がったままではドローンが全重量を支え、垂直上昇並みの最大消費が続きます。',
+  resBatteryLearn:'翼は、速度があって初めて働きます。早く水平飛行に入るほど、消費は垂直上昇時の約10分の1まで下がり、電池が長持ちします。',
+  resHardTitle:'着陸に失敗',
+  resHardBody:'速すぎるまま集落に到達し、安全に着陸できませんでした。到着前には減速が必要です。',
+  resHardLearn:'速ければよいわけではありません。速度・気流・経路の読みが、最後の着陸まで含めて飛行の質を決めます。'
+},
+en:{
+  pageTitle:'Drone Transport Simulation Using Hang-Glider Wing Technology — Floater',
+  pageSubtitle:'Early version — we need many reviews',
+  missionLine:"Deliver the cargo to a mountain village. Use speed control and route choice to let the wing's lift do the carrying.",
+  canvasAria:'Flight view of the Floater and the drone',
+  howTitle:'How to play',
+  howIntro:'The drone and the Floater are joined not by a tow wire but by a <strong>pair of rigid metal distance bars</strong>, left and right. The bars are fixed in length; changes in posture come from rotation at the joints. The cargo sits inside the frame.',
+  how1:'Just after takeoff, in vertical ascent and hanging flight, the drone supports its own weight plus the Floater and the cargo, so <strong>energy consumption is at its maximum</strong>.',
+  how2:"Raise the <strong>throttle</strong> to gain speed and enter horizontal flight, and the main wing's lift takes over: consumption falls, in theory, to about <strong>one tenth</strong> of vertical ascent. Too fast, and the system becomes unstable.",
+  how3:'There are <strong>two lift gauges</strong>: <strong>drone (propeller) lift</strong> and <strong>Floater main-wing lift</strong>. Together they support the total weight (100%). Watch the energy-remaining gauge and the consumption rate as well.',
+  how4:'Choose a <strong>route</strong> partway. The ridge is faster but more exposed to turbulence; the valley is steadier.',
+  how5:'In an unrecoverable disturbance, <strong>deploying the parachute</strong> is the right call. From the shooter of the system on top of the drone, the <strong>Mouse</strong> (pilot chute), packed in an inner capsule, is launched; in the air the capsule opens and the Mouse inflates, and the open Mouse pulls out the inner container of the main parachute, the <strong>OWL-VG</strong>, so it inflates — a double-parachute system. The OWL-VG lines converge to one point and connect to the system on top of the drone through a <strong>single suspension line</strong>, suspending the aircraft. The OWL-VG has a VG mechanism that varies its wing area, and comes in several sizes to match the aircraft.',
+  howNote:'Values are a conceptual model for learning, not performance figures for a real aircraft.',
+  how6:'<strong>Altitude display (trial)</strong>: altitude is referenced to the takeoff point. Flying toward the ridge, the ground directly below rises, so the height above the ground shrinks even when the displayed altitude stays the same. Compare them using the vertical line in the scene, the numbers on the right, and the route-elevation graph.',
+  altLabel:'Altitude (above takeoff point)', groundElevLabel:'Ground below (vs takeoff point)', clearanceLabel:'Height above ground',
+  profileTitle:'Route elevation (vs takeoff point, concept values)', sideStackAria:'Instruments',
+  profileStart:'Start 0m', profileFork:'Fork +18m', profileRidge:'Ridge +60m',
+  profileValley:'Valley +32m', profileVillage:'Village 0m',
+  clearanceTag:'{m} m to ground', takeoffLevel:'Takeoff-point level', altDot:'Altitude {m} m',
+  groundClose:'The ground is close. The displayed altitude is referenced to the takeoff point; the height above the ground directly below is much smaller.',
+  startBtn:'Take off', resultTitle:'Result', retryBtn:'Fly again',
+  rBatteryLabel:'Battery remaining', rCargoLabel:'Cargo condition', rJudgeLabel:'Safety judgement',
+  speedLabel:'Speed (concept value)', zoneStopped:'Stopped', zoneLow:'Low', zoneOk:'In range', zoneHigh:'Too high',
+  energyLabel:'Energy remaining',
+  droneLiftLabel:'Drone lift', droneLiftSub:"Share carried by the propellers",
+  wingLiftLabel:'Floater main-wing lift', wingLiftSub:'Share carried by the wing',
+  stabLabel:'Stability', stabSub:'Higher is steadier',
+  progStart:'Start', village:'Mountain village', markRoute:'Route choice', markTurb:'Turbulence',
+  throttlePanelAria:'Throttle', throttleTitle:'Throttle (speed)',
+  thrDownAria:'Decrease speed', thrUpAria:'Increase speed', throttleAria:'Throttle',
+  presetSlow:'Slow', presetOk:'To cruise speed', presetFull:'Full speed',
+  routePanelAria:'Route and safety decision', routeTitle:'Route choice (available mid-course)',
+  routeRidge:'Ridge shortcut', routeRidgeSub:'Faster, but more turbulence',
+  routeValley:'Valley detour', routeValleySub:'Steadier, but uses more battery',
+  chuteBtn:'Deploy parachute (Mouse → OWL-VG)',
+  pauseBtn:'Pause', resumeBtn:'Resume', restartBtn:'Start over',
+  keysLine:'Keyboard: <kbd>↑</kbd><kbd>↓</kbd> speed / <kbd>1</kbd> ridge, <kbd>2</kbd> valley / <kbd>P</kbd> deploy parachute (Mouse → OWL-VG) / <kbd>Space</kbd> pause. All values are a conceptual model for learning, not real-aircraft performance.',
+  ground:'On the ground the system is level. Press “Take off”.',
+  takeoff:'Vertical ascent: the drone supports its own weight plus the Floater and the cargo, so this is when energy consumption is greatest.',
+  'fly-start':'Now hanging vertically. The drone is carrying the total weight — itself, the Floater and the cargo — and consumption is at its maximum. Raise the throttle to give the wing speed.',
+  route:'The route forks here. Choose the ridge shortcut or the valley detour (keys 1 / 2).',
+  unrec:'You have entered an unrecoverable disturbance. Trying to recover will only make it worse. Deploy the parachute!',
+  turb:'Turbulence. Hold an appropriate speed and watch the stability gauge.',
+  slow:'Too slow: the drone is still carrying the total weight, and consumption is as high as in vertical ascent. A wing only works with speed.',
+  fast:'Too fast. The system is shaking and stability is falling.',
+  cruise:"Cruising: the main wing's lift is carrying the cargo and the drone, and consumption has fallen to about one tenth of vertical ascent.",
+  'land-slow':'The village is near. Slow down for landing.',
+  landing:'Landing now. In the reverse order of takeoff, joint rotation brings the posture back.',
+  'route-ridge-auto':'No route was chosen, so you took the ridge shortcut. It is faster, but turbulence is more likely ahead.',
+  'route-ridge':'The ridge shortcut. Faster, but turbulence is more likely ahead.',
+  'route-valley':'The valley detour. Steadier, but it uses a little more battery.',
+  chute:'Deployment started: the Mouse, packed in its inner capsule, is launched from the shooter on top of the drone.',
+  chute1:'The Mouse, packed in its inner capsule, has been launched from the shooter on top of the drone.',
+  chute2:'In the air the capsule has opened and the small Mouse (pilot chute) has inflated.',
+  chute3:'The open Mouse is pulling out the inner container of the main parachute, the OWL-VG.',
+  chute4:'The large main parachute, the OWL-VG, is inflating. Its lines converge to one point and connect to the system on top of the drone through a single suspension line. It has a VG mechanism that varies the wing area, and comes in several sizes.',
+  chute5:'The OWL-VG is open and the descent has slowed. Suspended from the single suspension line, the cargo and the aircraft descend safely.',
+  postureGround:'On ground, level', postureDroneRises:'Drone rises first',
+  postureNoseUp:'Nose rising', postureHanging:'Hanging vertically',
+  postureForward30:'Moving forward (about 30°)', postureRising60:'Rising up (about 60°)',
+  postureToLevel:'Into horizontal flight', postureCruise:'Cruise: lift carries the load',
+  postureTooFast:'Too fast, unstable', postureSlowToHang:'Slowing into the hang',
+  postureLandLevel:'Touchdown, level',
+  postureChute1:'① Capsule launched', postureChute2:'② Mouse inflates',
+  postureChute3:'③ Inner container pulled out', postureChute4:'④ OWL-VG inflates',
+  postureChute5:'⑤ Descending under OWL-VG',
+  batteryFull:'Full charge', batteryDescending:'Descending', batteryFinished:'Finished',
+  batteryMax:'Maximum consumption', batteryEco:'Saving energy', batteryFalling:'Consumption falling',
+  drainStopped:'Rate: stopped', drainNearZero:'Rate: almost 0%', drainDash:'Rate: —',
+  drainRate:'Rate: {pct}% of vertical ascent',
+  noteOwlvg:'OWL-VG', noteGround:'On ground',
+  droneAll:'Carrying all weight', dronePart:'Carrying part', droneSlight:'Only a little',
+  wingLifting:'Carrying the load', wingStarting:'Starting to work', wingWeak:'Still weak',
+  stabUnrec:'Unrecoverable!', stabDanger:'Danger', stabShaking:'Shaking', stabStable:'Stable',
+  liftLabel:'Main-wing lift',
+  warnBanner:'⚠ Unrecoverable disturbance — deploy the parachute!',
+  tagOwlvg:'OWL-VG (main)', tagSuspension:'Suspension line (single)',
+  tagInnerContainer:'Inner container', tagMouse:'Mouse (pilot chute)',
+  tagCapsule:'Inner capsule',
+  cap1:'① Inner capsule launched from the shooter',
+  cap2:'② Capsule opens, Mouse inflates',
+  cap3:'③ Mouse pulls out the OWL-VG inner container',
+  cap4:'④ Main parachute OWL-VG inflates (single suspension line)',
+  cap5:'⑤ OWL-VG slows the descent',
+  cargoIntact:'Intact', cargoDamaged:'Damaged', cargoNotDelivered:'Not delivered',
+  judgeDash:'—', judgeTimely:'◎ In time', judgeEarly:'△ Early', judgeLate:'× Too late',
+  resDeliveredTitle:'Delivery complete',
+  resDeliveredBody:'You delivered the cargo to the mountain village. ',
+  resDeliveredHigh:"Plenty of battery remains — flying that makes the wing's lift work.",
+  resDeliveredMid:'Battery remains, but using the lift more would leave a bigger margin.',
+  resDeliveredLow:'The battery was nearly empty. You may have spent too long too slow.',
+  resDeliveredLearn:"What carried the cargo was not the drone but the Floater main wing's lift. In horizontal flight, energy consumption falls to about one tenth of vertical ascent.",
+  resChuteCorrectTitle:'The right safety call',
+  resChuteCorrectBody:'You deployed in an unrecoverable disturbance and brought the cargo and aircraft down safely. This is not failure — it is the right call to protect safety.',
+  resChuteCorrectLearn:'The double-parachute system opens in order: the Mouse in its inner capsule is launched from the shooter, the capsule opens and the Mouse inflates, and the Mouse pulls out the OWL-VG inner container so the main canopy inflates. The open OWL-VG connects to the aircraft through a single suspension line. The timing of the deployment decision decides the safety of the cargo and the aircraft.',
+  resChuteEarlyTitle:'Safe descent (delivery incomplete)',
+  resChuteEarlyBody:'You descended safely under the Mouse-to-OWL-VG deployment. But the situation was still recoverable. Next time, watch the stability gauge and time the deployment.',
+  resChuteEarlyLearn:'Safety judgement matters, but deploying too early ends the delivery. Reading stability and the signs of disturbance decides the quality of the judgement.',
+  resCrashTitle:'Lost in the turbulence',
+  resCrashBody:'You kept flying in an unrecoverable disturbance and lost the cargo with the aircraft. In that situation, deploying the parachute was the right call.',
+  resCrashLearn:'Reading the airflow takes knowledge. Once recovery is impossible, launching the Mouse and inflating the OWL-VG — before trying to recover — is the decision that protects safety.',
+  resBatteryTitle:'Battery empty',
+  resBatteryBody:'The battery ran out on the way. While hanging, the drone carries the total weight and maximum consumption, as in vertical ascent, continues.',
+  resBatteryLearn:'A wing only works with speed. The sooner you enter horizontal flight, the sooner consumption falls to about one tenth of vertical ascent and the battery lasts.',
+  resHardTitle:'Landing failed',
+  resHardBody:'You reached the village too fast and could not land safely. Slowing down before arrival is essential.',
+  resHardLearn:'Faster is not better. Reading speed, airflow and route decides the quality of the flight, right through to the final landing.'
+}
+};
+function t(key){ return (STR[LANG]&&STR[LANG][key])||STR.ja[key]||key; }
+function fmt(s,p){
+  if(!p) return s;
+  return s.replace(/\{(\w+)\}/g,function(m,k){ return p[k]!=null?p[k]:m; });
+}
+function applyLang(lang){
+  LANG=(lang==='en')?'en':'ja';
+  document.documentElement.lang=LANG;
+  document.title=t('pageTitle');
+  document.querySelectorAll('[data-i18n]').forEach(function(n){ n.textContent=t(n.getAttribute('data-i18n')); });
+  document.querySelectorAll('[data-i18n-html]').forEach(function(n){ n.innerHTML=t(n.getAttribute('data-i18n-html')); });
+  document.querySelectorAll('[data-i18n-aria]').forEach(function(n){ n.setAttribute('aria-label',t(n.getAttribute('data-i18n-aria'))); });
+  document.querySelectorAll('[data-i18n-title]').forEach(function(n){ n.setAttribute('title',t(n.getAttribute('data-i18n-title'))); });
+  document.querySelectorAll('.lang-btn').forEach(function(b){
+    var on=b.getAttribute('data-lang')===LANG;
+    b.classList.toggle('sel',on);
+    b.setAttribute('aria-pressed',on?'true':'false');
+  });
+  if(typeof S!=='undefined'&&S){
+    el('pauseBtn').textContent=t(S.paused?'resumeBtn':'pauseBtn');
+    if(S.msgKey) msgText.textContent=fmt(t(S.msgKey),S.msgParams);
+    if(S.phase==='done') renderResult();
+    updateHUD();
+  }
+}
+document.querySelectorAll('.lang-btn').forEach(function(b){
+  b.addEventListener('click',function(){ applyLang(b.getAttribute('data-lang')); });
+});
+
+
+var S;
+function reset(){
+  S={
+    phase:'ready',      // ready, takeoff, fly, landing, chute, done
+    t:0,                // phase timer
+    speed:0, throttle:0,
+    battery:100, stability:100,
+    dist:0,             // 0..100 course progress
+    scroll:0,           // background scroll
+    route:null,         // 'ridge' | 'valley'
+    routeOffered:false,
+    turb:0,             // turbulence intensity 0..1
+    unrecoverable:false, unrecTimer:0,
+    postureKey:'postureGround',
+    pitch:-0,           // floater pitch deg: 0 level nose-right, -90 nose-up hanging
+    cruise:0,           // 0..1 floater rises above drone
+    shake:0, msgKey:'', msgSig:'', msgKind:'', msgParams:null,
+    chuteT:0, endKind:null,
+    paused:false, warnedFast:false, warnedSlow:false,
+    lift:0,
+    // Rigid linkage: floater centre + bar angle. The drone centre is always
+    // exactly BAR_LEN away; posture changes by joint rotation only, the
+    // hard-metal distance bars never stretch or shrink.
+    floX:330, floY:406, phi:180,
+    drainRel:0,           // energy use vs vertical ascent (=1); cruise = 0.1
+    altitude:0,           // concept altitude above the takeoff point (m)
+    routeBlend:0.5,       // 0 = valley terrain, 1 = ridge terrain
+    landAlt0:0, chuteAlt0:0, chuteTerrain0:0, chuteTargetFloY:404,
+    landKeys:null, chuteFrom:null
+  };
+  el('throttle').value=0;
+  el('routeRidge').disabled=true; el('routeValley').disabled=true;
+  el('routeRidge').classList.remove('sel'); el('routeValley').classList.remove('sel');
+  el('chuteBtn').disabled=true; el('chuteBtn').classList.remove('urgent');
+  el('resultOverlay').hidden=true;
+  setMsg('ground','');
+  updateHUD();
+}
+function setMsg(key,kind,params){
+  var sig=key+'|'+JSON.stringify(params||null);
+  if(S.msgSig===sig) return;
+  S.msgSig=sig; S.msgKey=key; S.msgKind=kind||''; S.msgParams=params||null;
+  msgText.textContent=fmt(t(key),params);
+  msgEl.className='msg'+(kind?' '+kind:'');
+}
+function clamp(v,a,b){return Math.max(a,Math.min(b,v))}
+function lerp(a,b,t){return a+(b-a)*t}
+var BAR_LEN=215;    // fixed centre-to-centre length of the distance bars (px)
+var MAX_DRAIN=3.0;  // battery %/s in vertical ascent, carrying all weight
+// Concept terrain elevation (m above the takeoff point) along the course.
+// The ridge route crosses high ground, so the height above the ground
+// shrinks even at a constant displayed altitude; the valley stays lower.
+var RIDGE_PROFILE=[[0,0],[20,8],[35,18],[50,38],[66,55],[75,60],[84,48],[93,12],[96,4],[100,0]];
+var VALLEY_PROFILE=[[0,0],[20,8],[35,18],[50,24],[66,30],[75,32],[84,24],[93,6],[96,2],[100,0]];
+function profileAt(profile,dist){
+  var d=clamp(dist,0,100);
+  if(d<=profile[0][0]) return profile[0][1];
+  for(var i=1;i<profile.length;i++){
+    if(d<=profile[i][0]){
+      var a=profile[i-1],b=profile[i],u=(d-a[0])/(b[0]-a[0]);
+      u=u*u*(3-2*u);
+      return lerp(a[1],b[1],u);
+    }
+  }
+  return profile[profile.length-1][1];
+}
+function terrainElevAt(dist,blend){
+  return lerp(profileAt(VALLEY_PROFILE,dist),profileAt(RIDGE_PROFILE,dist),
+              blend==null?0.5:blend);
+}
+function terrainYAtX(x){
+  var d=clamp(S.dist+(x-430)/58,0,100);
+  return 470-terrainElevAt(d,S.routeBlend)*1.45;
+}
+function clearanceNow(){
+  return Math.max(0,S.altitude-terrainElevAt(S.dist,S.routeBlend));
+}
+// Keyframe track [t, floX, floY, phiDeg, pitchDeg], smoothstep between keys.
+function track(keys,t){
+  if(t<=keys[0][0]) return keys[0].slice(1);
+  for(var i=1;i<keys.length;i++){
+    if(t<=keys[i][0]){
+      var a=keys[i-1],b=keys[i],u=(t-a[0])/(b[0]-a[0]);
+      u=u*u*(3-2*u);
+      return [lerp(a[1],b[1],u),lerp(a[2],b[2],u),lerp(a[3],b[3],u),lerp(a[4],b[4],u)];
+    }
+  }
+  return keys[keys.length-1].slice(1);
+}
+function applyTrack(p){ S.floX=p[0]; S.floY=p[1]; S.phi=p[2]; S.pitch=p[3]; }
+
+// ---------- game logic ----------
+var last=performance.now();
+function frame(now){
+  var dt=Math.min(0.05,(now-last)/1000); last=now;
+  if(!S.paused) step(dt);
+  draw();
+  requestAnimationFrame(frame);
+}
+function step(dt){
+  S.t+=dt;
+  if(S.phase==='fly'||S.phase==='landing'){
+    var blendTarget=S.route==='ridge'?1:S.route==='valley'?0:0.5;
+    S.routeBlend+=(blendTarget-S.routeBlend)*Math.min(1,dt*1.2);
+  }
+  if(S.phase==='takeoff'){
+    // Drone rises first on an arc around the floater joint (bar length fixed),
+    // then the floater lifts nose-up into the vertical hanging posture.
+    var k=S.t;
+    applyTrack(track([
+      [0,   330,406,180,  0],
+      [1.2, 330,406,128,-18],
+      [2.4, 430,368,100,-72],
+      [3.4, 470,350, 90,-90]
+    ],k));
+    if(k<1.2) S.postureKey='postureDroneRises';
+    else if(k<2.4) S.postureKey='postureNoseUp';
+    else S.postureKey='postureHanging';
+    // Vertical ascent: the drone carries its own weight plus the hanging
+    // floater and cargo, so energy use is at its maximum here. The wing has
+    // no airspeed yet, so wing lift is 0 and the drone provides all lift.
+    S.drainRel=1; S.lift=0;
+    var tu=clamp(k/3.4,0,1);
+    S.altitude=68*tu*tu*(3-2*tu);
+    S.battery-=MAX_DRAIN*dt;
+    if(k>=3.4){
+      S.phase='fly'; S.t=0;
+      el('chuteBtn').disabled=false;
+      setMsg('fly-start','warn');
+    }
+  }
+  else if(S.phase==='fly'){
+    // speed follows throttle with lag
+    S.speed += (S.throttle - S.speed)*Math.min(1,dt*1.1);
+    var sp=S.speed;
+    // posture from speed: <22 hanging, 30deg, 60deg, level, cruise
+    var targetPitch, targetCruise=0;
+    if(sp<14){ targetPitch=-90; S.postureKey='postureHanging'; }
+    else if(sp<30){ targetPitch=lerp(-90,-60,(sp-14)/16); S.postureKey='postureForward30'; }
+    else if(sp<46){ targetPitch=lerp(-60,-30,(sp-30)/16); S.postureKey='postureRising60'; }
+    else if(sp<56){ targetPitch=lerp(-30,0,(sp-46)/10); S.postureKey='postureToLevel'; }
+    else if(sp<=80){ targetPitch=0; targetCruise=clamp((sp-56)/12,0,1); S.postureKey='postureCruise'; }
+    else { targetPitch=2; targetCruise=1; S.postureKey='postureTooFast'; }
+    S.pitch += (targetPitch-S.pitch)*Math.min(1,dt*2.2);
+    S.cruise += (targetCruise-S.cruise)*Math.min(1,dt*1.6);
+    // Concept altitude above the takeoff point: about 68 m hanging, rising
+    // to about 82 m as the wing lift takes the load in cruise. It does not
+    // follow the terrain, which is exactly why the height above the ground
+    // shrinks over the ridge.
+    var altTarget=68+14*clamp(S.lift/92,0,1);
+    S.altitude += (altTarget-S.altitude)*Math.min(1,dt*0.7);
+
+    // Rigid-linkage kinematics: the bar angle rotates from vertical hanging
+    // (90°) through level (180°) to cruise (205°, floater above the drone).
+    // Centre distance stays BAR_LEN at every instant.
+    var hang=clamp(-S.pitch/90,0,1);
+    var levelX=lerp(348,330,S.cruise), levelY=lerp(258,208,S.cruise);
+    S.floX=lerp(levelX,470,hang);
+    S.floY=lerp(levelY,350,hang);
+    S.phi=90+(1-hang)*90+S.cruise*25;
+
+    // lift share: grows with speed, full in the cruise band, falls off overspeed
+    S.lift = sp<20? sp*1.2 : sp<56? 24+(sp-20)*(68/36) : sp<=80? 92 : 92-(sp-80)*0.7;
+
+    // progress
+    var rate = sp<16? sp*0.012 : sp*0.030;         // hanging barely advances
+    if(S.route==='ridge') rate*=1.22;
+    if(S.route==='valley') rate*=0.88;
+    if(S.dist>93 && sp>72){ rate*=0.25; }           // must slow for landing
+    S.dist=clamp(S.dist+rate*dt,0,100);
+    S.scroll += sp*dt*2.6;
+
+    // Energy: hanging/vertical = maximum (drone carries drone+floater+cargo).
+    // As the wing takes the load in horizontal flight, use falls to about
+    // one tenth of the vertical-ascent rate; overspeed adds drag cost.
+    var rel=1-0.9*clamp(S.lift/92,0,1);
+    if(sp>80) rel+=(sp-80)/20*0.35;
+    S.drainRel=rel;
+    S.battery-=MAX_DRAIN*rel*dt;
+
+    // route offer
+    if(!S.routeOffered && S.dist>=32){
+      S.routeOffered=true;
+      el('routeRidge').disabled=false; el('routeValley').disabled=false;
+      setMsg('route','warn');
+    }
+    if(S.routeOffered && !S.route && S.dist>=54){
+      chooseRoute('ridge',true);
+    }
+
+    // turbulence zone
+    var inTurb = S.dist>=66 && S.dist<=84;
+    var baseTurb = inTurb ? (S.route==='ridge'?1.0 : S.route==='valley'?0.45 : 0.8) : 0;
+    if(S.dist>58 && S.dist<66 && S.route==='ridge') baseTurb=0.35; // warning gusts
+    S.turb += (baseTurb-S.turb)*Math.min(1,dt*1.4);
+
+    // stability dynamics
+    var dStab=0;
+    if(sp>82 && !S.unrecoverable) dStab-=3.5;
+    if(S.turb>0.05 && !S.unrecoverable){
+      var exposure=S.turb*(sp>80?1.7: sp>=48&&sp<=80?0.75:1.15);
+      dStab-=exposure*11;
+    }
+    if(!S.unrecoverable && S.turb<0.2 && sp>=40 && sp<=82) dStab+=6;
+    if(!S.unrecoverable && S.turb<0.2 && sp<40) dStab+=2.5;
+    S.stability=clamp(S.stability+dStab*dt,0,100);
+
+    // unrecoverable judgement
+    if(!S.unrecoverable && inTurb && S.stability<26){
+      S.unrecoverable=true; S.unrecTimer=8;
+      S.stability=Math.max(S.stability,24); // guarantee a fair judgement window
+      el('chuteBtn').classList.add('urgent');
+      setMsg('unrec','bad');
+    }
+    if(S.unrecoverable){
+      S.unrecTimer-=dt;
+      S.stability=clamp(S.stability-3*dt,0,100);
+      if(S.unrecTimer<=0 || S.stability<=0){ finish('crash'); }
+    }
+
+    S.shake = S.turb*7 + (sp>85?3:0) + (S.unrecoverable?5:0);
+
+    // coaching messages
+    if(!S.unrecoverable){
+      if(inTurb && S.turb>0.4) setMsg('turb','warn');
+      else if(clearanceNow()<16 && S.dist>40) setMsg('groundClose','warn');
+      else if(sp<20 && S.dist>2) setMsg('slow','warn');
+      else if(sp>84) setMsg('fast','warn');
+      else if(sp>=52 && sp<=80 && S.cruise>0.5) setMsg('cruise','good');
+      else if(S.dist>90 && sp>72) setMsg('land-slow','warn');
+    }
+
+    if(S.battery<=0){ S.battery=0; finish('battery'); }
+    if(S.dist>=97 && sp<=72 && !S.unrecoverable){
+      S.phase='landing'; S.t=0; S.landAlt0=S.altitude;
+      S.landKeys=[
+        [0,  S.floX,S.floY,S.phi,S.pitch],
+        [1.4,400,302,148,-55],
+        [2.8,465,350, 94,-90],
+        [4.2,330,406,180,  0]
+      ];
+      setMsg('landing','');
+    } else if(S.dist>=100 && sp>72){
+      finish('hard');
+    }
+  }
+  else if(S.phase==='landing'){
+    var k2=S.t;
+    S.speed=Math.max(0,S.speed-dt*26);
+    S.scroll+=S.speed*dt*2.2;
+    S.cruise=lerp(S.cruise,0,dt*2);
+    applyTrack(track(S.landKeys,k2));
+    var lu=clamp(k2/4.2,0,1); lu=lu*lu*(3-2*lu);
+    S.altitude=lerp(S.landAlt0||0,0,lu);
+    if(k2<1.4) S.postureKey='postureSlowToHang';
+    else if(k2<2.8) S.postureKey='postureHanging';
+    else S.postureKey='postureLandLevel';
+    // Load returns to the drone as the wing slows: wing lift fades as the
+    // floater returns to hanging, and consumption climbs back toward the
+    // vertical-ascent maximum.
+    S.lift=92*clamp(1-(-S.pitch/90),0,1);
+    S.drainRel=0.1+0.9*clamp(-S.pitch/90,0,1);
+    S.battery=Math.max(0,S.battery-MAX_DRAIN*S.drainRel*dt);
+    if(k2>=4.2) finish('delivered');
+  }
+  else if(S.phase==='chute'){
+    // Double-parachute sequence, staged like the real system:
+    //  1 capsule (Mouse inside) is ejected from the shooter on the drone top
+    //  2 capsule opens in the air, the small Mouse pilot chute inflates
+    //  3 the open Mouse pulls out the OWL-VG inner container
+    //  4 the large OWL-VG main canopy inflates
+    //  5 descent slows and the system settles to the ground
+    S.chuteT+=dt;
+    var ct=S.chuteT;
+    S.speed=Math.max(0,S.speed-dt*22);
+    S.scroll+=S.speed*dt*1.2;
+    S.pitch=lerp(S.pitch,-8,dt*1.2);
+    S.cruise=lerp(S.cruise,0.25,dt*1.2);
+    // Descent is faster before the main canopy is open and becomes gentle
+    // once OWL-VG is inflated (concept model, not a product sink rate).
+    var cu=clamp(ct/7.4,0,1);
+    var fall=1-Math.pow(1-cu,1.45);
+    var settle=clamp(ct/5.2,0,1); settle=settle*settle*(3-2*settle);
+    S.floX=lerp(S.chuteFrom[0],350,settle);
+    S.floY=lerp(S.chuteFrom[1],S.chuteTargetFloY,fall);
+    S.altitude=lerp(S.chuteAlt0,S.chuteTerrain0,fall);
+    S.phi=lerp(S.chuteFrom[2],180,settle);
+    S.drainRel=0; S.lift=lerp(S.lift,0,dt*2);
+    S.shake=Math.max(0,S.shake-dt*8);
+    if(ct<0.9){ S.postureKey='postureChute1';
+      setMsg('chute1','good'); }
+    else if(ct<1.8){ S.postureKey='postureChute2';
+      setMsg('chute2','good'); }
+    else if(ct<2.8){ S.postureKey='postureChute3';
+      setMsg('chute3','good'); }
+    else if(ct<4.6){ S.postureKey='postureChute4';
+      setMsg('chute4','good'); }
+    else { S.postureKey='postureChute5';
+      setMsg('chute5','good'); }
+    if(ct>=7.4){
+      finish(S.endKind||'chute-safe');
+    }
+  }
+  updateHUD();
+}
+function chooseRoute(r,auto){
+  if(S.route) return;
+  S.route=r;
+  el('routeRidge').classList.toggle('sel',r==='ridge');
+  el('routeValley').classList.toggle('sel',r==='valley');
+  el('routeRidge').disabled=true; el('routeValley').disabled=true;
+  if(r==='ridge') setMsg(auto?'route-ridge-auto':'route-ridge','warn');
+  else setMsg('route-valley','');
+}
+function deployChute(){
+  if(S.phase!=='fly') return;
+  var wasUnrec=S.unrecoverable;
+  var inTurb=S.dist>=60&&S.dist<=88;
+  S.phase='chute'; S.chuteT=0; S.t=0;
+  S.chuteFrom=[S.floX,S.floY,S.phi];
+  S.chuteAlt0=S.altitude;
+  S.chuteTerrain0=terrainElevAt(S.dist,S.routeBlend);
+  S.chuteTargetFloY=404-S.chuteTerrain0*1.45;
+  S.endKind = wasUnrec? 'chute-correct' : (inTurb&&S.stability<55? 'chute-correct' : 'chute-early');
+  el('chuteBtn').disabled=true; el('chuteBtn').classList.remove('urgent');
+  setMsg('chute','good');
+}
+function finish(kind){
+  if(S.phase==='done') return;
+  S.phase='done'; S.endKind=kind; S.drainRel=0;
+  if(kind==='delivered'||kind==='chute-correct'||kind==='chute-early'||kind==='crash'){
+    S.altitude=terrainElevAt(S.dist,S.routeBlend);
+  }
+  el('chuteBtn').disabled=true; el('chuteBtn').classList.remove('urgent');
+  renderResult();
+  setTimeout(function(){ el('resultOverlay').hidden=false; },650);
+}
+function renderResult(){
+  var kind=S.endKind, b=Math.round(S.battery);
+  var T,B,cargo,judge,learn;
+  if(kind==='delivered'){
+    T=t('resDeliveredTitle'); cargo=t('cargoIntact'); judge=t('judgeDash');
+    B=t('resDeliveredBody')+(b>=45?t('resDeliveredHigh'):b>=20?t('resDeliveredMid'):t('resDeliveredLow'));
+    learn=t('resDeliveredLearn');
+  }else if(kind==='chute-correct'){
+    T=t('resChuteCorrectTitle'); cargo=t('cargoIntact'); judge=t('judgeTimely');
+    B=t('resChuteCorrectBody'); learn=t('resChuteCorrectLearn');
+  }else if(kind==='chute-early'){
+    T=t('resChuteEarlyTitle'); cargo=t('cargoIntact'); judge=t('judgeEarly');
+    B=t('resChuteEarlyBody'); learn=t('resChuteEarlyLearn');
+  }else if(kind==='crash'){
+    T=t('resCrashTitle'); cargo=t('cargoDamaged'); judge=t('judgeLate');
+    B=t('resCrashBody'); learn=t('resCrashLearn');
+  }else if(kind==='battery'){
+    T=t('resBatteryTitle'); cargo=t('cargoNotDelivered'); judge=t('judgeDash');
+    B=t('resBatteryBody'); learn=t('resBatteryLearn');
+  }else{ // hard
+    T=t('resHardTitle'); cargo=t('cargoDamaged'); judge=t('judgeDash');
+    B=t('resHardBody'); learn=t('resHardLearn');
+  }
+  el('resultTitle').textContent=T;
+  el('resultBody').textContent=B;
+  el('rBattery').textContent=b+'%';
+  el('rCargo').textContent=cargo;
+  el('rJudge').textContent=judge;
+  el('rLearn').textContent=learn;
+}
+function updateHUD(){
+  var sp=Math.round(S.speed);
+  el('speedVal').textContent=sp;
+  el('speedNeedle').style.left=clamp(sp,0,100)+'%';
+  el('speedZone').textContent = t(S.phase==='ready'?'zoneStopped': sp<48?'zoneLow': sp<=80?'zoneOk':'zoneHigh');
+  el('batteryVal').textContent=Math.round(S.battery);
+  var bb=el('batteryBar'); bb.style.width=clamp(S.battery,0,100)+'%';
+  bb.style.background=S.battery<22?'var(--bad)':S.battery<45?'var(--warn)':'var(--good)';
+  // Energy: the big segmented bar is the remaining charge itself; the line
+  // under it keeps the consumption rate as a percentage of vertical ascent.
+  if(S.phase==='ready'){ el('batteryNote').textContent=t('batteryFull'); el('batteryDrain').textContent=t('drainStopped'); }
+  else if(S.phase==='chute'){ el('batteryNote').textContent=t('batteryDescending'); el('batteryDrain').textContent=t('drainNearZero'); }
+  else if(S.phase==='done'){ el('batteryNote').textContent=t('batteryFinished'); el('batteryDrain').textContent=t('drainDash'); }
+  else{
+    el('batteryNote').textContent = t(S.drainRel>=0.85?'batteryMax':S.drainRel<=0.2?'batteryEco':'batteryFalling');
+    el('batteryDrain').textContent=fmt(t('drainRate'),{pct:Math.round(S.drainRel*100)});
+  }
+  // Two lift gauges: drone (propellers) and Floater wing. While airborne
+  // under power they share the total weight, so they add up to 100%: hanging
+  // in vertical ascent the drone carries everything, in cruise the wing
+  // carries most of it. On the ground / under the parachute neither does.
+  var airborne=(S.phase==='takeoff'||S.phase==='fly'||S.phase==='landing');
+  var wingLift=airborne?clamp(S.lift,0,100):0;
+  var droneLift=airborne?clamp(100-wingLift,0,100):0;
+  el('droneLiftVal').textContent=Math.round(droneLift);
+  el('droneLiftBar').style.width=droneLift+'%';
+  el('droneLiftNote').textContent = t(!airborne?(S.phase==='chute'?'noteOwlvg':'noteGround')
+    : droneLift>=90?'droneAll':droneLift>=35?'dronePart':'droneSlight');
+  el('liftVal').textContent=Math.round(wingLift);
+  el('liftBar').style.width=wingLift+'%';
+  el('liftNote').textContent = t(!airborne?(S.phase==='chute'?'noteOwlvg':'noteGround')
+    : wingLift>80?'wingLifting':wingLift>40?'wingStarting':'wingWeak');
+  el('stabVal').textContent=Math.round(S.stability);
+  var sb=el('stabBar'); sb.style.width=clamp(S.stability,0,100)+'%';
+  sb.style.background=S.stability<30?'var(--bad)':S.stability<60?'var(--warn)':'var(--good)';
+  el('stabNote').textContent=t(S.unrecoverable?'stabUnrec':S.stability<30?'stabDanger':S.stability<60?'stabShaking':'stabStable');
+  el('progFill').style.width=S.dist+'%';
+  el('progVal').textContent=Math.round(S.dist)+'%';
+  // Altitude comparison: displayed altitude is referenced to the takeoff
+  // point; the height above the ground below is what remains after the
+  // terrain elevation is subtracted.
+  var terr=terrainElevAt(S.dist,S.routeBlend);
+  var clr=Math.max(0,S.altitude-terr);
+  el('altVal').textContent=Math.round(S.altitude);
+  el('groundElevVal').textContent=(terr>=0.5?'+':'')+Math.round(terr);
+  el('clearanceVal').textContent=Math.round(clr);
+  el('clearanceCell').className='alt-cell clearance'+(S.phase==='fly'?' '+(clr<16?'bad':clr<35?'warn':'good'):'');
+  drawProfile();
+}
+
+// ---------- drawing ----------
+function poly(pts,fill,stroke,lw){
+  ctx.beginPath(); ctx.moveTo(pts[0][0],pts[0][1]);
+  for(var i=1;i<pts.length;i++) ctx.lineTo(pts[i][0],pts[i][1]);
+  ctx.closePath();
+  if(fill){ctx.fillStyle=fill;ctx.fill();}
+  if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=lw||2;ctx.lineJoin='round';ctx.stroke();}
+}
+function line(a,b,stroke,lw){
+  ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);
+  ctx.strokeStyle=stroke;ctx.lineWidth=lw||2;ctx.lineCap='round';ctx.stroke();
+}
+function draw(){
+  var shakeX=(Math.random()-0.5)*S.shake, shakeY=(Math.random()-0.5)*S.shake;
+  // sky
+  var g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,'#8ec9e8'); g.addColorStop(0.62,'#cfe9f4'); g.addColorStop(1,'#eef6ec');
+  ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+  // sun
+  ctx.fillStyle='rgba(255,236,170,.95)';
+  ctx.beginPath();ctx.arc(858,66,30,0,7);ctx.fill();
+  // far mountains (parallax)
+  drawRidge(S.scroll*0.12, 330, 120, '#7fa8bd', 260);
+  drawRidge(S.scroll*0.30+140, 392, 150, '#5d8a72', 330);
+  // clouds streaming backward
+  drawClouds(S.scroll*0.85);
+  // ground: terrain rises toward the ridge, so the surface under the
+  // aircraft is visibly higher than the takeoff point mid-course
+  var gy=470;
+  drawTerrain(gy);
+  // trees & houses scrolling (reference objects)
+  drawGroundObjects(S.scroll,gy);
+  // destination village appears near end
+  if(S.dist>72){
+    var vx=lerp(1080,760,(S.dist-72)/28);
+    drawVillage(vx,gy);
+  }
+  // start pad
+  if(S.dist<6 && S.phase!=='fly'){ drawPad(300,gy); }
+
+  ctx.save(); ctx.translate(shakeX,shakeY);
+  drawAircraft(gy);
+  ctx.restore();
+
+  // turbulence streaks
+  if(S.turb>0.15 && S.phase==='fly'){
+    ctx.strokeStyle='rgba(255,255,255,'+(0.35*S.turb)+')'; ctx.lineWidth=3; ctx.lineCap='round';
+    for(var i=0;i<14;i++){
+      var y=60+((i*73+S.scroll*3)%360);
+      var x=W-((i*197+S.scroll*6)%(W+220));
+      ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+52,y+((i%3)-1)*9);ctx.stroke();
+    }
+  }
+  // posture label
+  ctx.font='700 17px "Hiragino Kaku Gothic ProN","Yu Gothic UI",sans-serif';
+  var label=t(S.postureKey);
+  var tw=ctx.measureText(label).width;
+  ctx.fillStyle='rgba(10,38,52,.72)';
+  roundRect(16,14,tw+26,34,9); ctx.fill();
+  ctx.fillStyle='#fff'; ctx.fillText(label,29,37);
+  if(S.unrecoverable && S.phase==='fly'){
+    ctx.font='800 20px "Hiragino Kaku Gothic ProN","Yu Gothic UI",sans-serif';
+    var warn=t('warnBanner');
+    var ww=ctx.measureText(warn).width;
+    ctx.fillStyle='rgba(190,40,35,.88)';
+    roundRect((W-ww-30)/2,58,ww+30,40,10); ctx.fill();
+    ctx.fillStyle='#fff'; ctx.fillText(warn,(W-ww)/2,85);
+  }
+}
+function roundRect(x,y,w,h,r){
+  ctx.beginPath();
+  ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();
+}
+function drawTerrain(gy){
+  ctx.beginPath(); ctx.moveTo(0,H);
+  for(var x=0;x<=W;x+=12) ctx.lineTo(x,terrainYAtX(x));
+  ctx.lineTo(W,H); ctx.closePath();
+  ctx.fillStyle='#79a86b'; ctx.fill();
+  ctx.beginPath();
+  for(var x2=0;x2<=W;x2+=12){
+    var y=terrainYAtX(x2);
+    if(x2===0) ctx.moveTo(x2,y); else ctx.lineTo(x2,y);
+  }
+  ctx.strokeStyle='#4e7d43'; ctx.lineWidth=5; ctx.lineJoin='round'; ctx.stroke();
+  // takeoff-point level: where the displayed altitude is measured from.
+  // Mid-course it lies buried under the ridge, which is the point.
+  ctx.setLineDash([10,8]);
+  line([0,gy],[W,gy],'rgba(255,255,255,.55)',2.5);
+  ctx.setLineDash([]);
+  tag(852,508,t('takeoffLevel'));
+}
+function drawRidge(off,base,amp,color,wavelength){
+  ctx.fillStyle=color; ctx.beginPath(); ctx.moveTo(0,H);
+  for(var x=0;x<=W;x+=16){
+    var y=base - Math.abs(Math.sin((x+off)/wavelength*Math.PI))*amp
+             - Math.sin((x+off)/97)*14;
+    ctx.lineTo(x,y);
+  }
+  ctx.lineTo(W,H); ctx.closePath(); ctx.fill();
+  // snow-ish caps hint
+  ctx.fillStyle='rgba(255,255,255,.35)';
+  for(var x2=0;x2<=W;x2+=16){
+    var y2=base - Math.abs(Math.sin((x2+off)/wavelength*Math.PI))*amp - Math.sin((x2+off)/97)*14;
+    if(y2<base-amp*0.82) ctx.fillRect(x2,y2,14,5);
+  }
+}
+function drawClouds(off){
+  ctx.fillStyle='rgba(255,255,255,.92)';
+  var seeds=[[120,84,1],[430,58,.75],[700,110,1.15],[250,150,.6],[860,170,.7],[560,140,.55]];
+  for(var i=0;i<seeds.length;i++){
+    var s=seeds[i];
+    var x=((s[0]-off)%(W+260)+(W+260))%(W+260)-130;
+    cloud(x,s[1],s[2]);
+  }
+}
+function cloud(x,y,k){
+  ctx.beginPath();
+  ctx.ellipse(x,y,46*k,17*k,0,0,7);
+  ctx.ellipse(x-30*k,y+5*k,30*k,13*k,0,0,7);
+  ctx.ellipse(x+32*k,y+5*k,32*k,14*k,0,0,7);
+  ctx.fill();
+}
+function drawGroundObjects(off,gy){
+  for(var i=0;i<16;i++){
+    var x=((i*173-off)%(W+200)+(W+200))%(W+200)-100;
+    var baseY=terrainYAtX(x+23);
+    if(i%4===0){ // house
+      ctx.fillStyle='#e8dcc8'; ctx.fillRect(x,baseY-34,46,34);
+      poly([[x-5,baseY-34],[x+23,baseY-56],[x+51,baseY-34]],'#9a5b43');
+      ctx.fillStyle='#5a4632'; ctx.fillRect(x+17,baseY-20,12,20);
+      ctx.fillStyle='#bfe0ef'; ctx.fillRect(x+5,baseY-27,10,10); ctx.fillRect(x+32,baseY-27,10,10);
+    }else{ // tree
+      ctx.fillStyle='#6b4a2f'; ctx.fillRect(x+8,baseY-22,6,22);
+      ctx.fillStyle='#3f7d4a';
+      ctx.beginPath();ctx.arc(x+11,baseY-34,17,0,7);ctx.arc(x-2,baseY-24,12,0,7);ctx.arc(x+24,baseY-24,12,0,7);ctx.fill();
+    }
+  }
+}
+function drawVillage(x,gy){
+  var houses=[[0,0],[58,-6],[116,0],[30,-38],[92,-36]];
+  for(var i=0;i<houses.length;i++){
+    var hx=x+houses[i][0], hy=gy+houses[i][1];
+    ctx.fillStyle='#f2e7d3'; ctx.fillRect(hx,hy-36,48,36);
+    poly([[hx-5,hy-36],[hx+24,hy-60],[hx+53,hy-36]],'#b0563a');
+    ctx.fillStyle='#5a4632'; ctx.fillRect(hx+18,hy-21,12,21);
+    ctx.fillStyle='#ffe9a8'; ctx.fillRect(hx+6,hy-28,10,10); ctx.fillRect(hx+33,hy-28,10,10);
+  }
+  ctx.font='700 15px "Hiragino Kaku Gothic ProN",sans-serif';
+  var sign=t('village'), signW=ctx.measureText(sign).width+22;
+  ctx.fillStyle='#fff'; ctx.strokeStyle='#b0563a'; ctx.lineWidth=2;
+  ctx.fillRect(x+89-signW/2,gy-108,signW,26); ctx.strokeRect(x+89-signW/2,gy-108,signW,26);
+  ctx.fillStyle='#8a3b26';
+  ctx.fillText(sign,x+89-(signW-22)/2,gy-90);
+  line([x+89,gy-82],[x+89,gy-60],'#8a3b26',3);
+}
+function drawPad(x,gy){
+  ctx.fillStyle='#9aa5ab'; ctx.beginPath(); ctx.ellipse(x,gy+8,150,17,0,0,7); ctx.fill();
+  ctx.strokeStyle='#fff'; ctx.lineWidth=3; ctx.setLineDash([10,8]);
+  ctx.beginPath(); ctx.ellipse(x,gy+8,128,13,0,0,7); ctx.stroke(); ctx.setLineDash([]);
+}
+
+// ----- aircraft: front-oblique Floater + drone, pair of bars -----
+function drawAircraft(gy){
+  // The whole linked system bobs together; the drone centre is derived from
+  // the floater centre by the fixed bar length and the joint angle phi, so
+  // the distance bars can never appear to stretch or shrink.
+  var bob=(S.phase==='fly'||S.phase==='chute')?Math.sin(performance.now()/480)*4:0;
+  var floX=S.floX, floY=S.floY+bob;
+  var phiRad=S.phi*Math.PI/180;
+  var droneX=floX-BAR_LEN*Math.cos(phiRad);
+  var droneY=floY-BAR_LEN*Math.sin(phiRad);
+
+  // pair of connection bars (outside/wider than frame) — drawn behind bodies
+  drawBars(droneX,droneY,floX,floY);
+
+  drawFloater(floX,floY,S.pitch);
+  drawDrone(droneX,droneY);
+
+  // Height above the ground directly below: a dashed dimension line from
+  // the system down to the terrain surface, labelled in metres. It visibly
+  // shortens over the ridge while the displayed altitude stays the same.
+  var anchorX=(droneX+floX)/2;
+  var anchorY=Math.max(droneY+46,floY+62);
+  var groundY=terrainYAtX(anchorX);
+  var clrNow=clearanceNow();
+  var clrColor=S.phase!=='fly'?'#0e7c86':clrNow<16?'#d64541':clrNow<35?'#b97a0a':'#0e7c86';
+  ctx.setLineDash([7,6]);
+  line([anchorX,anchorY],[anchorX,Math.max(groundY,anchorY+3)],'rgba(255,255,255,.85)',6);
+  line([anchorX,anchorY],[anchorX,Math.max(groundY,anchorY+3)],clrColor,3);
+  ctx.setLineDash([]);
+  line([anchorX-9,anchorY],[anchorX+9,anchorY],clrColor,3);
+  line([anchorX-9,groundY],[anchorX+9,groundY],clrColor,3);
+  ctx.fillStyle=clrColor;
+  ctx.beginPath();ctx.arc(anchorX,groundY,4.5,0,7);ctx.fill();
+  var clrText=fmt(t('clearanceTag'),{m:Math.round(clrNow)});
+  ctx.font='700 13px "Hiragino Kaku Gothic ProN","Yu Gothic UI",sans-serif';
+  var clrW=ctx.measureText(clrText).width;
+  var tagX=anchorX-clrW/2-24;
+  if(tagX-clrW/2<10) tagX=anchorX+clrW/2+24;
+  tag(tagX,clamp((anchorY+groundY)/2,64,512),clrText);
+
+  // staged double-parachute deployment: capsule -> Mouse -> OWL-VG
+  if(S.phase==='chute'||(S.phase==='done'&&(S.endKind==='chute-correct'||S.endKind==='chute-early'))){
+    drawChuteSequence(droneX,droneY,floX,floY);
+  }
+
+  // lift arrows (subtle, only in cruise) — reference is motion; arrows just annotate force
+  if(S.phase==='fly'&&S.cruise>0.55&&S.speed>=48&&S.speed<=80){
+    ctx.strokeStyle='rgba(14,124,134,.75)'; ctx.fillStyle='rgba(14,124,134,.75)'; ctx.lineWidth=4; ctx.lineCap='round';
+    [[floX-108,floY-44],[floX+62,floY-92]].forEach(function(p){
+      ctx.beginPath();ctx.moveTo(p[0],p[1]+26);ctx.lineTo(p[0],p[1]);ctx.stroke();
+      poly([[p[0]-8,p[1]+2],[p[0]+8,p[1]+2],[p[0],p[1]-11]],'rgba(14,124,134,.85)');
+    });
+    ctx.font='700 14px "Hiragino Kaku Gothic ProN",sans-serif';
+    ctx.fillStyle='rgba(10,90,100,.95)';
+    ctx.fillText(t('liftLabel'),floX-40,floY-118);
+  }
+}
+function drawBars(dx,dy,fx,fy){
+  // Pair of hard-metal bars. Every endpoint and the swan-neck bow are defined
+  // in the bar's own frame (along u, perpendicular n), so the drawn bars are
+  // rigid: they only rotate at the joints, never change length.
+  var vx=fx-dx,vy=fy-dy,len=Math.hypot(vx,vy)||1;
+  var ux=vx/len,uy=vy/len, nx=-uy,ny=ux;
+  var mx=(dx+fx)/2,my=(dy+fy)/2;
+  var ends=[-26,26].map(function(off){
+    return {
+      a:[fx-ux*6+nx*off,  fy-uy*6+ny*off],        // floater-side joint
+      b:[dx+ux*10+nx*off*0.55, dy+uy*10+ny*off*0.55], // drone-side joint
+      c:[mx+nx*(off*0.75+14), my+ny*(off*0.75+14)]     // fixed bow
+    };
+  });
+  // crossbars joining the pair at both ends
+  line(ends[0].a,ends[1].a,'#2c3e46',6);
+  line(ends[0].b,ends[1].b,'#2c3e46',7);
+  ends.forEach(function(e){
+    ctx.beginPath();ctx.moveTo(e.a[0],e.a[1]);
+    ctx.quadraticCurveTo(e.c[0],e.c[1],e.b[0],e.b[1]);
+    ctx.strokeStyle='#2c3e46';ctx.lineWidth=7;ctx.lineCap='round';ctx.stroke();
+    ctx.strokeStyle='#546e7a';ctx.lineWidth=2.5;ctx.stroke();
+    // joint bolts at both ends
+    [e.a,e.b].forEach(function(p){
+      ctx.fillStyle='#f2b33d';ctx.beginPath();ctx.arc(p[0],p[1],5.5,0,7);ctx.fill();
+      ctx.strokeStyle='#8a6414';ctx.lineWidth=1.5;ctx.stroke();
+    });
+  });
+}
+function proj(L,Ss,U,pitchRad){
+  // front-oblique projection: L nose+, Ss span (right+), U up+
+  var x=L*0.90 + Ss*0.58;
+  var y=-U - Ss*0.16;
+  var c=Math.cos(pitchRad),s=Math.sin(pitchRad);
+  return [x*c-y*s, x*s+y*c];
+}
+function drawFloater(cx,cy,pitchDeg){
+  var pr=pitchDeg*Math.PI/180;
+  function P(L,Ss,U){var p=proj(L,Ss,U,pr);return [cx+p[0],cy+p[1]];}
+  // Wing with dihedral: left/right panels rise in a V from the keel.
+  // Root chord nose..tail, tips raised (U larger) => V readable from front-oblique.
+  var nose=P(84,0,14), tail=P(-92,0,8);
+  var rootF=P(46,0,16), rootB=P(-52,0,12);
+  var tipL_F=P(22,-128,76), tipL_B=P(-62,-128,66);
+  var tipR_F=P(22,128,76),  tipR_B=P(-62,128,66);
+  // far (left) wing first, then near (right) wing; strong tone split so the
+  // dihedral V (both tips raised above the keel) reads from front-oblique.
+  poly([rootF,tipL_F,tipL_B,rootB],'#33505f','#1d303b',2.5);
+  poly([rootF,tipR_F,tipR_B,rootB],'#6d97a8','#1d303b',2.5);
+  // leading edges meeting at the keel valley — the V itself
+  line(rootF,tipL_F,'#16262f',4);
+  line(rootF,tipR_F,'#16262f',4);
+  line(rootB,tipL_B,'rgba(22,38,47,.7)',3);
+  line(rootB,tipR_B,'rgba(22,38,47,.7)',3);
+  // wing panel seams
+  line(P(34,-64,48),P(-57,-64,40),'rgba(255,255,255,.35)',2);
+  line(P(34,64,48),P(-57,64,40),'rgba(255,255,255,.5)',2);
+  // keel bar nose-tail (no airplane fuselage)
+  line(tail,nose,'#22363f',6);
+  ctx.fillStyle='#f2b33d';ctx.beginPath();ctx.arc(nose[0],nose[1],6,0,7);ctx.fill();
+  // tail wing small
+  poly([P(-96,-34,22),P(-96,34,22),P(-78,0,12)],'#3d5a6b','#22363f',2);
+
+  // Protective pipe frame below wing, cargo box INSIDE it.
+  // Frame corners: L -62..58, span -40..40, U -34..2 (below keel)
+  var f={
+    ftl:P(58,-40,0), ftr:P(58,40,0), fbl:P(58,-40,-38), fbr:P(58,40,-38),
+    btl:P(-62,-40,0),btr:P(-62,40,0),bbl:P(-62,-40,-38),bbr:P(-62,40,-38)
+  };
+  // cargo box inside frame (smaller, inset on every side)
+  var c={
+    ftl:P(46,-29,-6), ftr:P(46,29,-6), fbl:P(46,-29,-32), fbr:P(46,29,-32),
+    btl:P(-50,-29,-6),btr:P(-50,29,-6),bbl:P(-50,-29,-32),bbr:P(-50,29,-32)
+  };
+  poly([c.btl,c.btr,c.ftr,c.ftl],'#c98a4b','#7c5226',2);       // top
+  poly([c.ftl,c.ftr,c.fbr,c.fbl],'#e0a35c','#7c5226',2);       // front
+  poly([c.ftr,c.btr,c.bbr,c.fbr],'#b57a3e','#7c5226',2);       // side
+  // tape cross on front face
+  line(c.ftl,c.fbr,'rgba(124,82,38,.55)',3); line(c.ftr,c.fbl,'rgba(124,82,38,.55)',3);
+  // frame pipes over the box
+  var pipe='#26343c';
+  [[f.ftl,f.ftr],[f.ftr,f.fbr],[f.fbr,f.fbl],[f.fbl,f.ftl],
+   [f.btl,f.btr],[f.btr,f.bbr],[f.bbr,f.bbl],[f.bbl,f.btl],
+   [f.ftl,f.btl],[f.ftr,f.btr],[f.fbl,f.bbl],[f.fbr,f.bbr],
+   [f.ftl,f.fbr],[f.btr,f.bbl]].forEach(function(e){line(e[0],e[1],pipe,5);});
+  // struts from keel down to frame
+  line(P(40,0,14),f.ftl,pipe,4); line(P(40,0,14),f.ftr,pipe,4);
+  line(P(-44,0,12),f.btl,pipe,4); line(P(-44,0,12),f.btr,pipe,4);
+  // legs with wheels at frame corners
+  [[58,-40],[58,40],[-62,-40],[-62,40]].forEach(function(corner){
+    var top=P(corner[0],corner[1],-38), foot=P(corner[0],corner[1],-58);
+    line(top,foot,pipe,4.5);
+    ctx.fillStyle='#1d262c';ctx.beginPath();ctx.arc(foot[0],foot[1],7,0,7);ctx.fill();
+    ctx.fillStyle='#cfd8dc';ctx.beginPath();ctx.arc(foot[0],foot[1],2.6,0,7);ctx.fill();
+  });
+}
+function drawDrone(cx,cy){
+  var spin=performance.now()/28;
+  // arms + rotors (front-oblique quadcopter, reasonably large)
+  var rotors=[[-64,-26],[64,-26],[-52,20],[52,20]];
+  rotors.forEach(function(r,i){
+    line([cx,cy],[cx+r[0],cy+r[1]],'#26343c',7);
+  });
+  // body
+  ctx.fillStyle='#33424c';
+  roundRect(cx-40,cy-20,80,38,13);ctx.fill();
+  ctx.strokeStyle='#1d262c';ctx.lineWidth=2.5;ctx.stroke();
+  ctx.fillStyle='#46565f';roundRect(cx-30,cy-27,60,16,8);ctx.fill();
+  // front sensor eyes (travel direction = right)
+  ctx.fillStyle='#9fd8e8';
+  ctx.beginPath();ctx.arc(cx+26,cy-2,6,0,7);ctx.arc(cx+10,cy-2,6,0,7);ctx.fill();
+  ctx.fillStyle='#f2b33d';ctx.beginPath();ctx.arc(cx-32,cy-4,4.5,0,7);ctx.fill();
+  // harness under body
+  line([cx-24,cy+16],[cx-14,cy+34],'#26343c',5);
+  line([cx+24,cy+16],[cx+14,cy+34],'#26343c',5);
+  line([cx-20,cy+34],[cx+20,cy+34],'#26343c',6);
+  // legs
+  line([cx-28,cy+16],[cx-34,cy+44],'#26343c',5);
+  line([cx+28,cy+16],[cx+34,cy+44],'#26343c',5);
+  line([cx-44,cy+44],[cx-24,cy+44],'#26343c',5);
+  line([cx+24,cy+44],[cx+44,cy+44],'#26343c',5);
+  // rotors last (blur discs + blades)
+  rotors.forEach(function(r,i){
+    var x=cx+r[0],y=cy+r[1];
+    ctx.fillStyle='rgba(200,225,235,.4)';
+    ctx.beginPath();ctx.ellipse(x,y,34,8,0,0,7);ctx.fill();
+    var a=spin*(i%2?1:-1)+i;
+    line([x-Math.cos(a)*32,y-Math.sin(a)*7],[x+Math.cos(a)*32,y+Math.sin(a)*7],'#1d262c',4);
+    ctx.fillStyle='#1d262c';ctx.beginPath();ctx.arc(x,y,5,0,7);ctx.fill();
+  });
+  // Parachute system mounted on TOP of the drone: base plate carrying the
+  // black OWL-VG outer container and the angled shooter tube that launches
+  // the capsule holding the Mouse.
+  var deployed=(S.phase==='chute'||(S.phase==='done'&&(S.endKind==='chute-correct'||S.endKind==='chute-early')));
+  ctx.fillStyle='#1d262c'; roundRect(cx-40,cy-37,80,7,3); ctx.fill();
+  // OWL-VG outer container (black box on the base plate)
+  ctx.fillStyle='#14181c'; roundRect(cx+2,cy-59,40,23,5); ctx.fill();
+  ctx.strokeStyle='#3a454d'; ctx.lineWidth=2; ctx.stroke();
+  if(deployed){ // lid flipped open after the inner container is pulled out
+    line([cx+42,cy-59],[cx+56,cy-72],'#14181c',6);
+    ctx.fillStyle='#05070a'; roundRect(cx+6,cy-57,32,6,3); ctx.fill();
+  }else{
+    line([cx+2,cy-52],[cx+42,cy-52],'#3a454d',2);
+  }
+  ctx.fillStyle='#e8f2f7'; ctx.font='700 9px "Hiragino Kaku Gothic ProN",sans-serif';
+  ctx.fillText('OWL-VG',cx+8,cy-42);
+  // shooter tube, angled up and back
+  line([cx-12,cy-35],[cx-40,cy-68],'#2c3e46',16);
+  line([cx-12,cy-35],[cx-40,cy-68],'#546e7a',7);
+  ctx.fillStyle='#1d262c'; ctx.beginPath(); ctx.arc(cx-40,cy-68,8.5,0,7); ctx.fill();
+  ctx.fillStyle='#0a0e11'; ctx.beginPath(); ctx.arc(cx-40,cy-68,5,0,7); ctx.fill();
+}
+function tag(x,y,text){
+  ctx.font='700 13px "Hiragino Kaku Gothic ProN","Yu Gothic UI",sans-serif';
+  var w=ctx.measureText(text).width;
+  ctx.fillStyle='rgba(255,255,255,.92)';
+  roundRect(x-w/2-8,y-13,w+16,24,8); ctx.fill();
+  ctx.strokeStyle='rgba(23,49,61,.35)'; ctx.lineWidth=1.5; ctx.stroke();
+  ctx.fillStyle='#17313d'; ctx.fillText(text,x-w/2,y+4);
+}
+function drawCanopy(cx,cy,rx,ry,cols,edge){
+  // segmented canopy dome; ry<rx gives the flattened inflated shape,
+  // ry>rx the elongated streaming shape before inflation
+  for(var i=0;i<5;i++){
+    var a0=Math.PI*(i/5), a1=Math.PI*((i+1)/5);
+    ctx.beginPath();
+    ctx.moveTo(cx,cy);
+    ctx.ellipse(cx,cy,rx,ry,0,Math.PI+a0,Math.PI+a1);
+    ctx.closePath();
+    ctx.fillStyle=cols[i]; ctx.fill();
+    ctx.strokeStyle=edge; ctx.lineWidth=2; ctx.stroke();
+  }
+}
+var CHUTE_CAPTION_KEYS=['cap1','cap2','cap3','cap4','cap5'];
+function drawChuteSequence(dx,dy,fx,fy){
+  var ct=S.chuteT;
+  var cxSys=(dx+fx)/2;
+  var topY=Math.max(168,Math.min(dy-76,fy-100));
+  var sway=Math.sin(performance.now()/700)*7;
+  var muzzle=[dx-40,dy-68];
+  var capsuleEnd=[cxSys-58,topY-34];
+  var mousePos=[cxSys-84+sway*0.5,topY-56];
+
+  // --- main OWL-VG canopy (behind the small parts, above the system) ---
+  var u3=clamp((ct-2.8)/1.8,0,1);
+  var ease3=1-Math.pow(1-u3,2);
+  var canGeo=null;
+  if(u3>0){
+    var rx=lerp(24,134,ease3);
+    var ry=lerp(52,64,ease3);               // streams long, then inflates
+    // The canopy settles above the drone, because the whole system hangs
+    // from the parachute system mounted on the drone top.
+    var canX=lerp(cxSys,dx-25,ease3)+sway, canY=lerp(topY-30,Math.max(112,topY-80),ease3);
+    // All canopy lines converge to ONE junction point, and from there a
+    // SINGLE suspension line connects to the system on the drone top.
+    // The lines never attach separately to the drone and the floater.
+    var jx=canX+10, jy=canY+lerp(40,74,ease3);
+    var attach=[dx,dy-52];
+    ctx.globalAlpha=0.35+0.65*u3;
+    [-1,-0.5,0,0.5,1].forEach(function(o){
+      line([canX+o*rx*0.94,canY+2],[jx,jy],'rgba(40,55,64,.85)',2);
+    });
+    ctx.globalAlpha=1;
+    // the single suspension line, drawn heavier so the one-line
+    // connection reads clearly
+    line([jx,jy],attach,'rgba(28,42,50,.95)',3.5);
+    ctx.fillStyle='#f2b33d';
+    ctx.beginPath();ctx.arc(jx,jy,5,0,7);ctx.fill();
+    ctx.strokeStyle='#8a6414';ctx.lineWidth=1.5;ctx.stroke();
+    ctx.beginPath();ctx.arc(attach[0],attach[1],4.5,0,7);ctx.fill();ctx.stroke();
+    drawCanopy(canX,canY,rx,ry,
+      ['#e8833a','#f6f0e6','#e8833a','#f6f0e6','#e8833a'],'#9a5a24');
+    canGeo={x:canX,y:canY,rx:rx,ry:ry,jx:jx,jy:jy,attach:attach};
+    if(u3>0.55){
+      tag(canX-rx-58,canY-ry+20,t('tagOwlvg'));
+      var midX=(jx+attach[0])/2, midY=(jy+attach[1])/2;
+      line([midX,midY],[midX+52,midY],'rgba(28,42,50,.6)',1.5);
+      tag(midX+128,midY,t('tagSuspension'));
+    }
+  }
+
+  // Mouse position (shared by the bag bridle and the Mouse canopy below).
+  // Once the main canopy inflates, the Mouse rides above its apex,
+  // still joined to it by its single bridle line.
+  var mpCur=[lerp(capsuleEnd[0],mousePos[0],clamp((ct-0.9)/0.9,0,1)),
+             lerp(capsuleEnd[1],mousePos[1],clamp((ct-0.9)/0.9,0,1))];
+  if(canGeo){
+    mpCur=[lerp(mpCur[0],canGeo.x+sway*0.5,ease3),
+           lerp(mpCur[1],canGeo.y-canGeo.ry-58,ease3)];
+  }
+
+  // --- inner container bag being pulled out by the Mouse ---
+  var u2=clamp((ct-1.8)/1.0,0,1);
+  if(ct>=1.8&&ct<3.05){
+    var bag=[lerp(dx+22,cxSys+4,u2*u2*(3-2*u2)),lerp(dy-62,topY-34,u2*u2*(3-2*u2))];
+    line([mpCur[0],mpCur[1]+30],bag,'rgba(40,55,64,.9)',2.5); // Mouse bridle (one line)
+    // The lines paying out of the bag form the single suspension line
+    // back to the system on the drone top.
+    line(bag,[dx+22,dy-56],'rgba(28,42,50,.9)',2.5);
+    ctx.save(); ctx.translate(bag[0],bag[1]); ctx.rotate(-0.5+u2*0.4);
+    ctx.fillStyle='#26343c'; roundRect(-15,-11,30,22,6); ctx.fill();
+    ctx.strokeStyle='#0f171c'; ctx.lineWidth=2; ctx.stroke();
+    ctx.fillStyle='#e8833a'; ctx.fillRect(-15,-3,30,6);
+    ctx.restore();
+    tag(bag[0]+6,bag[1]-26,t('tagInnerContainer'));
+  }
+
+  // --- Mouse pilot chute (small canopy) ---
+  var mScale=clamp((ct-1.05)/0.75,0,1); mScale=1-Math.pow(1-mScale,2);
+  if(mScale>0){
+    var mp=mpCur;
+    var mrx=36*mScale, mry=24*mScale;
+    var mJoin=[mp[0],mp[1]+32*mScale];   // Mouse lines converge to one point
+    [[-1],[0],[1]].forEach(function(o){
+      line([mp[0]+o[0]*mrx*0.92,mp[1]+1],mJoin,'rgba(40,55,64,.85)',1.8);
+    });
+    // The Mouse is always connected by that single line: first to the
+    // inner container it is about to pull out, then (via the bag, drawn
+    // above) to the main canopy apex.
+    if(ct<1.8){
+      line(mJoin,[dx+22,dy-59],'rgba(40,55,64,.9)',2.5);
+    }else if(canGeo&&ct>=3.05){
+      line(mJoin,[canGeo.x,canGeo.y-canGeo.ry+4],'rgba(40,55,64,.9)',2.5);
+    }
+    drawCanopy(mp[0],mp[1],mrx,mry,
+      ['#d64541','#f6f0e6','#d64541','#f6f0e6','#d64541'],'#8f2b28');
+    if(mScale>0.6&&ct<3.8) tag(mp[0]-6,mp[1]-mry-16,t('tagMouse'));
+  }
+
+  // --- inner capsule: clear shell holding the packed Mouse, splits open ---
+  if(ct<1.9){
+    var u=clamp(ct/0.9,0,1), ue=1-Math.pow(1-u,1.6);
+    var ctrl=[dx-92,dy-138];
+    var px=(1-ue)*(1-ue)*muzzle[0]+2*(1-ue)*ue*ctrl[0]+ue*ue*capsuleEnd[0];
+    var py=(1-ue)*(1-ue)*muzzle[1]+2*(1-ue)*ue*ctrl[1]+ue*ue*capsuleEnd[1];
+    var split=clamp((ct-0.9)/0.8,0,1);
+    var ang=Math.atan2(capsuleEnd[1]-ctrl[1],capsuleEnd[0]-ctrl[0]);
+    ctx.save(); ctx.translate(px,py); ctx.rotate(ang);
+    // packed Mouse and red-white cords inside the clear shell
+    if(split<1){
+      ctx.globalAlpha=1-split;
+      ctx.fillStyle='#d64541';
+      ctx.beginPath(); ctx.ellipse(0,0,15,9.5,0,0,7); ctx.fill();
+      ctx.strokeStyle='#f6f0e6'; ctx.lineWidth=2.5;
+      ctx.beginPath(); ctx.moveTo(-13,-4); ctx.lineTo(13,4);
+      ctx.moveTo(-13,4); ctx.lineTo(13,-4); ctx.stroke();
+      ctx.globalAlpha=1;
+    }
+    // two clear shell halves, separating as the capsule opens
+    [-1,1].forEach(function(s){
+      ctx.save(); ctx.translate(split*7,s*split*15); ctx.rotate(s*split*0.85);
+      ctx.fillStyle='rgba(190,225,240,.45)';
+      ctx.strokeStyle='rgba(90,140,165,.95)'; ctx.lineWidth=2.2;
+      ctx.beginPath();
+      ctx.ellipse(0,0,19,12,0,s<0?Math.PI:0,s<0?2*Math.PI:Math.PI);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.restore();
+    });
+    ctx.restore();
+    if(ct<0.95) tag(px-4,py-30,t('tagCapsule'));
+  }
+
+  // --- stage caption ---
+  var stage=ct<0.9?0:ct<1.8?1:ct<2.8?2:ct<4.6?3:4;
+  ctx.font='800 17px "Hiragino Kaku Gothic ProN","Yu Gothic UI",sans-serif';
+  var cap=t(CHUTE_CAPTION_KEYS[stage]), cw=ctx.measureText(cap).width;
+  ctx.fillStyle='rgba(146,64,16,.9)';
+  roundRect((W-cw-32)/2,H-48,cw+32,38,10); ctx.fill();
+  ctx.fillStyle='#fff'; ctx.fillText(cap,(W-cw)/2,H-23);
+}
+
+// ---------- route elevation profile ----------
+function drawProfile(){
+  if(!pctx||!S) return;
+  var dark=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches;
+  var ink=dark?'#e8f2f7':'#17313d', muted=dark?'#a7bfcc':'#5a7180';
+  var grid=dark?'rgba(167,191,204,.25)':'rgba(90,113,128,.25)';
+  var ridgeCol=dark?'#f09a57':'#d96f26', valleyCol=dark?'#35b6c4':'#0e7c86';
+  var pw=profCv.clientWidth||960, ph=profCv.clientHeight||76;
+  var pdpr=Math.min(window.devicePixelRatio||1,2);
+  if(profCv.width!==Math.round(pw*pdpr)||profCv.height!==Math.round(ph*pdpr)){
+    profCv.width=Math.round(pw*pdpr); profCv.height=Math.round(ph*pdpr);
+  }
+  pctx.setTransform(pdpr,0,0,pdpr,0,0);
+  var fs=pw<430?(ph<56?9.5:10.5):12.5;
+  var left=36,right=pw-8,top=ph<56?7:9,bottom=ph-(ph<56?14:17),maxE=95;
+  function X(d){return left+(right-left)*d/100;}
+  function Y(e){return bottom-(bottom-top)*e/maxE;}
+  pctx.clearRect(0,0,pw,ph);
+  pctx.font='700 '+fs+'px "Hiragino Kaku Gothic ProN","Yu Gothic UI",sans-serif';
+  pctx.textAlign='right';
+  (ph<56?[0,90]:[0,30,60,90]).forEach(function(e){
+    pctx.strokeStyle=grid; pctx.lineWidth=1.5;
+    pctx.beginPath();pctx.moveTo(left,Y(e));pctx.lineTo(right,Y(e));pctx.stroke();
+    pctx.fillStyle=muted; pctx.fillText(e+'m',left-5,Y(e)+fs*0.35);
+  });
+  // filled area under the terrain of the route being flown
+  pctx.beginPath(); pctx.moveTo(X(0),Y(terrainElevAt(0,S.routeBlend)));
+  for(var d=2;d<=100;d+=2) pctx.lineTo(X(d),Y(terrainElevAt(d,S.routeBlend)));
+  pctx.lineTo(X(100),bottom); pctx.lineTo(X(0),bottom); pctx.closePath();
+  pctx.fillStyle=dark?'rgba(53,182,196,.22)':'rgba(14,124,134,.16)'; pctx.fill();
+  function path(profile,color,width,alpha){
+    pctx.globalAlpha=alpha;
+    pctx.beginPath(); pctx.moveTo(X(0),Y(profileAt(profile,0)));
+    for(var d2=2;d2<=100;d2+=2) pctx.lineTo(X(d2),Y(profileAt(profile,d2)));
+    pctx.strokeStyle=color; pctx.lineWidth=width; pctx.lineJoin='round'; pctx.stroke();
+    pctx.globalAlpha=1;
+  }
+  path(VALLEY_PROFILE,valleyCol,S.route==='valley'?3.5:2,S.route==='ridge'?0.45:1);
+  path(RIDGE_PROFILE,ridgeCol,S.route==='ridge'?3.5:2,S.route==='valley'?0.45:1);
+  // current position: terrain dot, altitude dot, clearance between them
+  var terr=terrainElevAt(S.dist,S.routeBlend);
+  var clr=Math.max(0,S.altitude-terr);
+  var cx=X(S.dist), ty=Y(terr), ay=Y(S.altitude);
+  pctx.setLineDash([5,5]);
+  pctx.strokeStyle=muted; pctx.lineWidth=1.5;
+  pctx.beginPath();pctx.moveTo(cx,top);pctx.lineTo(cx,bottom);pctx.stroke();
+  pctx.setLineDash([]);
+  pctx.strokeStyle=S.phase!=='fly'?'#2e9e5b':clr<16?'#d64541':clr<35?'#d99a16':'#2e9e5b'; pctx.lineWidth=3;
+  pctx.beginPath();pctx.moveTo(cx,ay);pctx.lineTo(cx,ty);pctx.stroke();
+  pctx.fillStyle=valleyCol;
+  pctx.beginPath();pctx.arc(cx,ty,4.5,0,7);pctx.fill();
+  pctx.fillStyle=ink;
+  pctx.beginPath();pctx.arc(cx,ay,5,0,7);pctx.fill();
+  pctx.strokeStyle=dark?'#0d1b24':'#ffffff'; pctx.lineWidth=2; pctx.stroke();
+  pctx.font='800 '+(fs+0.5)+'px "Hiragino Kaku Gothic ProN","Yu Gothic UI",sans-serif';
+  pctx.textAlign='center'; pctx.fillStyle=ink;
+  var altLabelX=cx>pw*0.55?cx-58:cx+58;
+  var altTxt=fmt(t('altDot'),{m:Math.round(S.altitude)});
+  var altX=clamp(altLabelX,64,pw-64), altY=Math.max(fs,ay-7);
+  pctx.strokeStyle=dark?'#162a36':'#ffffff'; pctx.lineWidth=3; pctx.lineJoin='round';
+  pctx.strokeText(altTxt,altX,altY); pctx.fillText(altTxt,altX,altY);
+  pctx.font='700 '+fs+'px "Hiragino Kaku Gothic ProN","Yu Gothic UI",sans-serif';
+  pctx.fillStyle=ridgeCol;
+  pctx.strokeText(t('profileRidge'),X(72),Y(60)-4);
+  pctx.fillText(t('profileRidge'),X(72),Y(60)-4);
+  pctx.fillStyle=valleyCol;
+  pctx.strokeText(t('profileValley'),X(84),Y(32)+(ph<56?-3:fs+2));
+  pctx.fillText(t('profileValley'),X(84),Y(32)+(ph<56?-3:fs+2));
+  pctx.fillStyle=muted;
+  pctx.textAlign='left';   pctx.fillText(t('profileStart'),X(0),ph-4);
+  if(pw>=430){ pctx.textAlign='center'; pctx.fillText(t('profileFork'),X(35),ph-4); }
+  pctx.textAlign='right';  pctx.fillText(t('profileVillage'),X(100),ph-4);
+  pctx.textAlign='left';
+}
+
+// ---------- controls ----------
+function setThrottle(v){
+  S.throttle=clamp(Math.round(v),0,100);
+  el('throttle').value=S.throttle;
+}
+el('throttle').addEventListener('input',function(e){ setThrottle(+e.target.value); });
+el('thrUp').addEventListener('click',function(){ setThrottle(S.throttle+8); });
+el('thrDown').addEventListener('click',function(){ setThrottle(S.throttle-8); });
+document.querySelectorAll('.preset').forEach(function(b){
+  b.addEventListener('click',function(){ setThrottle(+b.dataset.thr); });
+});
+el('routeRidge').addEventListener('click',function(){ chooseRoute('ridge'); });
+el('routeValley').addEventListener('click',function(){ chooseRoute('valley'); });
+el('chuteBtn').addEventListener('click',deployChute);
+el('startBtn').addEventListener('click',function(){
+  el('startOverlay').hidden=true;
+  if(S.phase==='ready'){ S.phase='takeoff'; S.t=0;
+    setMsg('takeoff','warn'); }
+});
+function restart(){
+  reset();
+  el('startOverlay').hidden=true;
+  S.phase='takeoff'; S.t=0;
+  setMsg('takeoff','warn');
+}
+el('retryBtn').addEventListener('click',restart);
+el('restartBtn').addEventListener('click',restart);
+el('pauseBtn').addEventListener('click',function(){
+  S.paused=!S.paused;
+  el('pauseBtn').textContent=t(S.paused?'resumeBtn':'pauseBtn');
+});
+document.addEventListener('keydown',function(e){
+  if(e.key==='ArrowUp'){ setThrottle(S.throttle+6); e.preventDefault(); }
+  else if(e.key==='ArrowDown'){ setThrottle(S.throttle-6); e.preventDefault(); }
+  else if(e.key==='1'){ if(!el('routeRidge').disabled) chooseRoute('ridge'); }
+  else if(e.key==='2'){ if(!el('routeValley').disabled) chooseRoute('valley'); }
+  else if(e.key==='p'||e.key==='P'){ deployChute(); }
+  else if(e.key===' '){ el('pauseBtn').click(); e.preventDefault(); }
+  else if(e.key==='Enter' && !el('startOverlay').hidden){ el('startBtn').click(); }
+});
+
+reset();
+applyLang('ja');
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
